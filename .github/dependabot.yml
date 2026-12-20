@@ -22,7 +22,10 @@ updates:
       interval: weekly
     labels: ["dependencies", "ci"]
 
-  - package-ecosystem: docker
+  # `docker-compose`, not `docker`: the plain docker ecosystem looks for a
+  # Dockerfile and errors out when it finds none, which is what happened the
+  # first time this file was written.
+  - package-ecosystem: docker-compose
     directory: "/"
     schedule:
       interval: monthly
