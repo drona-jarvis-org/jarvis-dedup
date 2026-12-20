@@ -95,6 +95,8 @@ class TextStore:
             json.dump(payload, handle, indent=2, sort_keys=True, ensure_ascii=False)
             handle.write("\n")
         os.replace(tmp, self.path)
+        # POSIX only: Windows ignores these bits, so on Windows the file is
+        # protected by directory ACLs alone. Noted in SECURITY.md.
         self.path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
 
     def delete(self) -> bool:

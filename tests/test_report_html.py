@@ -1,6 +1,7 @@
 """Tests for the analysis rows, the text store and the HTML report."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -56,7 +57,10 @@ def test_text_store_roundtrip_and_permissions(tmp_path: Path):
     texts.save()
 
     assert config.text_path.exists()
-    assert oct(config.text_path.stat().st_mode)[-3:] == "600"
+    if os.name != "nt":
+        # Windows has no POSIX mode bits; the file is covered by directory
+        # ACLs there instead. See SECURITY.md.
+        assert oct(config.text_path.stat().st_mode)[-3:] == "600"
 
     reloaded = TextStore(config.text_path).load()
     assert len(reloaded) == 5
@@ -152,25 +156,33 @@ def test_html_with_text_warns_and_embeds(tmp_path: Path):
 
 
 def test_html_escapes_markup_in_file_names_and_text(tmp_path: Path):
-    """Names and text are attacker-controlled; neither may become live markup."""
-    input_dir = tmp_path / "input"
-    input_dir.mkdir()
-    nasty = "<img src=x onerror=alert(1)>.txt"   # no slash: a legal filename
+    """Names and text are attacker-controlled; neither may become live markup.
+
+    The records are built directly rather than from files on disk: Windows
+    forbids < and > in filenames, but a name like this can still reach the
+    report from another platform, a database, or an archive member.
+    """
+    from jarvis_dedup.store import make_record
+
+    nasty = "<img src=x onerror=alert(1)>.txt"
     payload_text = "hello world " * 50 + " </script><script>alert(2)</script>"
-    # A second, identical copy so a duplicate group exists - group members are
-    # the part of the page rendered server-side, where escaping must happen.
-    twin = "twin.txt"
-    (input_dir / nasty).write_text(payload_text, encoding="utf-8")
-    (input_dir / twin).write_text(payload_text, encoding="utf-8")
 
     config = Config(root=tmp_path)
     key = load_or_create_key(config.key_path)
-    store = FingerprintStore(config.db_path, config.params, key)
+    store = FingerprintStore(config.db_path, config.params, key).load()
     texts = TextStore(config.text_path)
-    scan(config, store, key,
-         StubExtractor({nasty: payload_text, twin: payload_text}), text_store=texts)
 
-    result = run_dedup(list(store.files.values()), 0.95, config.params.num_perm)
+    for name in (nasty, "twin.txt"):          # identical -> a group is rendered
+        store.upsert(make_record(
+            file_id=name, relative_path=name, file_name=name, size_bytes=600,
+            mtime=1.0, file_sha256="d" * 64, status="ok",
+            content_hash="e" * 64, minhash=list(range(128)),
+            token_count=105, shingle_count=100, content_type="text/plain",
+            parsers=["TXTParser"], ocr_used=False))
+        texts.put(name, payload_text, payload_text, "d" * 64)
+    store.save()
+
+    result = run_dedup(list(store.iter_records()), 0.95, config.params.num_perm)
     report = build_report(result, store.files, 0.95, config.params.num_perm,
                           store.data["params"], "stub")
     html = render_html(report, texts=texts.data)
@@ -179,15 +191,14 @@ def test_html_escapes_markup_in_file_names_and_text(tmp_path: Path):
     end = html.index("</script>", start)
     payload, body = html[start:end], html[:start] + html[end:]
 
-    # 1. The data is present in the embedded JSON ...
+    # 1. the data is present in the embedded JSON ...
     assert nasty in payload
     assert "alert(2)" in payload
-    # 2. ... but cannot terminate the <script> block, which is the only way out
-    #    of a JS string literal.
+    # 2. ... but cannot terminate the <script> block, the only way out of a
+    #    JavaScript string literal.
     assert "</script>" not in payload
     assert "<\\/script>" in payload
-    # 3. And in the server-rendered group listing the name is escaped text,
-    #    never live markup.
+    # 3. and in the server-rendered group listing it is escaped text.
     assert report["byte_identical_groups"], "expected a group to render"
     assert "<img src=x" not in body
     assert "&lt;img src=x onerror=alert(1)&gt;.txt" in body

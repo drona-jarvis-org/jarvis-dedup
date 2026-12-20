@@ -33,7 +33,9 @@ What is protected:
 - Content hashes are **keyed** (HMAC-SHA256), so holding the store alone does
   not let you confirm a guessed document by hashing it yourself.
 - The key lives outside the store, in a `0600` file or the `JARVIS_DEDUP_KEY`
-  environment variable.
+  environment variable. **On Windows** POSIX mode bits are ignored, so the key
+  file and the opt-in text store are protected by directory permissions alone;
+  prefer supplying the key through the environment there.
 
 What is *not* protected, and is documented rather than hidden:
 

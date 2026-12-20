@@ -61,13 +61,13 @@ def load_or_create_key(path: Path) -> bytes:
 
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        key = bytes.fromhex(path.read_text().strip())
+        key = bytes.fromhex(path.read_text(encoding="utf-8").strip())
         if len(key) < 32:
             raise ValueError(f"key file {path} is too short; delete it to regenerate")
         return key
 
     key = secrets.token_bytes(32)
-    path.write_text(key.hex())
+    path.write_text(key.hex(), encoding="utf-8")
     path.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600
     return key
 
