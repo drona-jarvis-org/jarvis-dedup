@@ -1,0 +1,363 @@
+# jarvis-dedup
+
+[![CI](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml/badge.svg)](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+**Find duplicate and near-duplicate documents — including scanned images —
+without ever storing the documents.**
+
+jarvis-dedup reads your files, derives irreversible fingerprints from the
+text, throws the text away, and does all its matching on the fingerprints.
+The database it leaves behind contains keyed hashes and nothing else: you can
+copy it, back it up, or hand it to another team without exposing a single
+word of a document.
+
+```bash
+jarvis-dedup run
+```
+
+```
+files fingerprinted : 34 / 34      (10 via OCR, 0 with no text)
+
+T0  BYTE-IDENTICAL FILES  (5 groups)
+      - quarterly_data.xlsx              - quarterly_data copy.xlsx
+
+T1  EXACT CONTENT DUPLICATES  (9 groups)
+      - policy_note.docx    - policy_note.pdf    - policy_note.txt
+        ^ three formats, zero shared bytes, identical content hash
+
+T2  NEAR DUPLICATES  >= 95%  (3 groups)
+      - service_terms.docx  - service_terms.pdf  - service_terms.pptx
+        min-similarity 95.65%
+```
+
+---
+
+## Why it exists
+
+"Duplicate" is not one question. It is three, and they need different
+machinery:
+
+| | question | how | catches |
+|---|---|---|---|
+| **T0** | is this literally the same file? | SHA-256 of the bytes | copies |
+| **T1** | do these say the same thing? | keyed hash of normalised text | the same content as `.docx`, `.pdf`, `.txt` — **zero shared bytes** |
+| **T2** | do these say *almost* the same thing? | Jaccard over word shingles | revisions, one clause changed, OCR variants |
+
+T0 is not redundant: it needs no text, so it still works when a file fails to
+parse or OCR is unavailable.
+
+## What makes it different
+
+- **The store holds no text.** Only keyed hashes and MinHash signatures. A
+  test greps the real database file on every run to keep it that way.
+- **Hashes are keyed**, so holding the database alone does not let anyone
+  confirm a guessed document by hashing it themselves.
+- **Deterministic.** Same input, same output, on any machine — no `hash()`,
+  no unsorted iteration reaching an output, seeded permutations.
+- **Honest about its limits.** [docs/determinism.md](docs/determinism.md)
+  documents exactly where OCR makes results unreproducible, with measured
+  error rates rather than reassurance.
+- **Works at scale.** 100,000 documents: shortlisting and scoring measured at
+  **11.7 seconds**, against 7.4 hours for exhaustive comparison.
+
+---
+
+## Install
+
+```bash
+git clone https://github.com/drona-jarvis-org/jarvis-dedup.git
+cd jarvis-dedup
+python3 -m venv .venv
+./.venv/bin/pip install -e .
+```
+
+Text extraction runs through an [Apache Tika](https://tika.apache.org/)
+server. The helper script picks Docker when available and otherwise falls back
+to a cached JAR:
+
+```bash
+./scripts/start_tika.sh -d        # background; waits until it answers
+./.venv/bin/jarvis-dedup doctor   # checks the server, OCR, paths
+```
+
+For OCR on images you also need [Tesseract](https://tesseract-ocr.github.io/).
+The Docker route bundles it; the JAR route needs it installed
+(`brew install tesseract`, `apt install tesseract-ocr`). Without it, text
+formats still work and images simply yield no text — reported clearly rather
+than silently.
+
+## Use
+
+```bash
+./.venv/bin/python scripts/make_samples.py    # optional synthetic demo files
+./.venv/bin/jarvis-dedup run
+```
+
+| command | what it does |
+|---|---|
+| `run` | scan, then report |
+| `scan` | extract, fingerprint, update the store |
+| `report` | group and report from the store — **never contacts Tika** |
+| `config` | print effective settings and where each came from |
+| `doctor` | check the Tika server, OCR availability, paths |
+| `stats` | summarise the store |
+| `purge-text` | delete the opt-in extracted-text store |
+
+Common adjustments:
+
+```bash
+jarvis-dedup run --threshold 0.85        # looser, for OCR-heavy corpora
+jarvis-dedup run --shingle-size 3        # more tolerant of word-level errors
+jarvis-dedup run --ocr-psm 11            # sparse-text OCR, for screenshots
+jarvis-dedup run --store sqlite:///fp.db # indexed store, for large corpora
+jarvis-dedup run --approx                # ~9x smaller store, estimated scores
+jarvis-dedup run --with-text             # store text so the HTML modal works
+jarvis-dedup run --rebuild               # ignore cached fingerprints
+```
+
+Outputs:
+
+```
+db/fingerprints.json      the store (hashes only)
+db/.secret_key            the HMAC key, mode 0600 — back this up
+reports/latest.json       groups, per-file verdicts, every pairwise score
+reports/latest.html       interactive report — open this one
+logs/run_*.log            names, hashes and scores; never text
+```
+
+### The HTML report
+
+Self-contained, no CDN, no build step. A sortable file table, the three group
+listings, a **near misses** table of pairs that scored *below* the threshold —
+the quickest way to tell whether your threshold is right — and a modal per
+file with every hash, every pairwise score, and the extracted text if you
+opted into storing it.
+
+---
+
+## How it works
+
+Seven stages. [docs/how-it-works.md](docs/how-it-works.md) walks through each
+with worked examples whose numbers were computed by running the code.
+
+```
+input ─► collect ─► read (Tika + OCR) ─► clean ─► fingerprint ─► store ─► match ─► report
+                                                       ▲
+                                        text is destroyed here and
+                                        never written to disk
+```
+
+**Collect** — walk the folder in sorted order, checksum the bytes. That
+checksum is both the T0 fingerprint and the cache key, so unchanged files are
+never re-read.
+
+**Read** — one call per file to Tika, which picks a reader from the content:
+PDF, Office, HTML, or OCR for images. Two container artefacts are then removed
+because neither is document text: duplicated title metadata (PowerPoint copies
+slide text into document properties, and Tika emits both) and placeholder
+markers for embedded objects.
+
+**Clean** — six transformations that make the same content comparable across
+formats: unify equivalent characters, drop invisible ones, rejoin hyphenated
+line breaks, lower-case, **replace every run of punctuation with a space**,
+collapse whitespace. That fifth step is what makes a spreadsheet and a Word
+document converge, because punctuation is where formats disagree most.
+
+**Fingerprint** — a keyed hash of the whole text for T1; a set of keyed hashes
+of overlapping five-word windows for T2; and a 128-number MinHash summary of
+that set, used as an index key.
+
+**Match** — bucket by hash for T0 and T1. For T2, shortlist (all pairs below
+500 documents, MinHash LSH above), score each candidate, then group the
+surviving links into connected components.
+
+### The one thing worth internalising
+
+Shingling amplifies every difference by the window size. The *same*
+single-word edit means completely different things at different document
+lengths:
+
+| document | words | shingles | similarity after one word changes | verdict at 0.95 |
+|---|---|---|---|---|
+| short invoice | 13 | 9 | **0.6364** | not a duplicate |
+| long contract | 600 | 497 | **0.9801** | duplicate |
+
+Both measured. The edit budget follows directly:
+
+```
+e ≤ S(1 − T) / (k(1 + T))        at T = 0.95, k = 5  →  e ≤ S / 195
+```
+
+A 5,000-word document tolerates about 25 changed words. A 50-word document
+tolerates **none**. Use this, not intuition, to pick your threshold.
+
+---
+
+## Storage
+
+The store is addressed by a DSN and backed by a pluggable backend.
+
+```bash
+jarvis-dedup run --store db/fingerprints.json      # default: one file
+jarvis-dedup run --store sqlite:///var/lib/fp.db   # indexed, for scale
+jarvis-dedup run --store mybackend://host/db       # your own
+```
+
+| corpus | use | why |
+|---|---|---|
+| up to ~10,000 | `json` | one readable, diffable file; no dependencies |
+| 10,000 – ~5M | `sqlite` | indexed lookups, incremental writes, no server |
+| beyond, or multi-writer | custom backend | concurrency and replication |
+
+Writing a backend is a subclass and one registration call; publish an entry
+point and it works with no change to this package:
+
+```toml
+[project.entry-points."jarvis_dedup.storage"]
+postgresql = "my_package.backend:PostgresBackend"
+```
+
+Two optional hooks let a backend answer bulk questions itself — grouping by a
+hash column, and shortlisting candidates from a persisted band index. The
+SQLite backend does both, which removes the in-memory shortlist index
+(measured ~9 KB per document, 0.9 GB at 100,000). Full contract in
+[docs/storage.md](docs/storage.md).
+
+## Configuration
+
+Nothing is hard-coded. Every setting has a default, an environment variable
+and usually a flag, with documented precedence:
+
+```
+command-line flag  >  environment variable  >  config file  >  default
+```
+
+```bash
+jarvis-dedup config          # what is in effect, and where each value came from
+jarvis-dedup config --env    # every variable, with * marking the set ones
+```
+
+```toml
+# jarvis-dedup.toml
+[tool.jarvis_dedup]
+store_dsn      = "sqlite:///var/lib/jarvis-dedup/fp.db"
+near_threshold = 0.90
+
+[tool.jarvis_dedup.tika]
+url          = "http://tika.internal:9998"
+ocr_language = "eng+hin"
+```
+
+In production, supply the key from a secrets manager so it never touches disk:
+
+```bash
+export JARVIS_DEDUP_KEY="$(vault read -field=key secret/jarvis-dedup)"
+```
+
+All settings: [docs/configuration.md](docs/configuration.md).
+
+## Privacy model
+
+```
+documents live here ───────────────┐        ┌────────── only hashes here
+                                   ▼        ▼
+input/ ──► Tika server ──► processing ──────┼──► fingerprint store
+(on disk)  (RAM, HTTP)     (RAM only)       ├──► reports
+                                            └──► logs
+```
+
+Text exists only as a local variable inside the fingerprinting step. Stated
+plainly, because they are real: file names, sizes and word counts **are**
+stored, so document length leaks; and anyone holding both the store and the
+key could test guessed five-word phrases. Protect the key accordingly.
+
+`--with-text` is the deliberate exception: it writes extracted text in clear
+for the report's text view, warns at runtime, marks the report with a red
+banner, and is removable with `purge-text`. Off by default.
+
+Full model and hardening checklist: [SECURITY.md](SECURITY.md).
+
+---
+
+## Performance
+
+Measured on an Apple M3, 8 cores, 16 GB, Python 3.14.
+
+**Per document, by stage** — building the MinHash summary is ~90% of
+processing at every size:
+
+| words | clean | tokenise | windows | doc hash | phrase hashes | summary | total |
+|---|---|---|---|---|---|---|---|
+| 500 | 0.18 ms | 0.01 | 0.06 | 0.004 | 0.81 | **9.39** | 10.5 ms |
+| 10,000 | 3.74 | 0.18 | 1.44 | 0.04 | 16.9 | **193.8** | 216 ms |
+
+**Reading, by format** — OCR costs about 25× document parsing, so if your
+corpus has images, reading dominates everything else by roughly 60×:
+
+| text | spreadsheet | word | PDF | slides | image |
+|---|---|---|---|---|---|
+| 22 ms | 23 ms | 26 ms | 27 ms | 166 ms | **634 ms** |
+
+**At 100,000 documents:**
+
+| | |
+|---|---|
+| fingerprint build | 1,046 s (17 min, single-threaded; parallelises) |
+| shortlist index build | 11.6 s |
+| shortlisting | 0.06 s → **2,041 candidate pairs** from 4,999,950,000 |
+| verification | 0.03 s |
+| **search total** | **11.72 s** (exhaustive would be 7.4 hours) |
+
+Reproduce any of these: `benchmarks/` contains the three scripts that
+produced them, needing no Tika and no input files.
+
+## Documentation
+
+| | |
+|---|---|
+| [how-it-works.md](docs/how-it-works.md) | every stage with worked, computed examples — **start here** |
+| [design-and-spike.md](docs/design-and-spike.md) | the five jobs, stage architecture, every formula derived, storage economics, per-format cleaning strategies, and a 12-item spike plan |
+| [configuration.md](docs/configuration.md) | every setting, variable and flag |
+| [storage.md](docs/storage.md) | backend contract and how to write one |
+| [determinism.md](docs/determinism.md) | what is guaranteed, what is not, measured error rates |
+| [architecture.md](docs/architecture.md) | pipeline diagram and module map |
+
+## Known limits
+
+Stated up front rather than discovered later:
+
+- **Short documents are fragile at 0.95.** A 50-word document has an edit
+  budget of zero. Lower the threshold or the shingle size.
+- **Images match only through their OCR'd text.** Two photographs of the same
+  page that OCR differently will not match; there is no perceptual image
+  hashing.
+- **OCR is not reproducible across environments.** Different Tesseract
+  versions, DPI or compression give different text, hence different
+  fingerprints. Pin your versions.
+- **Groups are transitively linked.** A group can contain two files that are
+  not themselves above the threshold, connected through a third. The report
+  shows each group's weakest link.
+- **0.95 and a 5-word window are literature defaults**, not measurements on
+  your data. Measuring them is the highest-value open item in
+  [design-and-spike.md](docs/design-and-spike.md).
+
+## Development
+
+```bash
+./.venv/bin/pip install -e ".[dev]"
+./.venv/bin/python -m pytest      # 128 tests, no Tika required
+./.venv/bin/ruff check .
+```
+
+The suite stubs the Tika server, so every stage after extraction runs its real
+code path with no external service.
+
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md), which covers
+the one rule that matters most (document text must never reach disk) and what
+to do when a change alters fingerprints.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).

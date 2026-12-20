@@ -1,0 +1,76 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-dedup"
+dynamic = ["version"]
+description = "Privacy-preserving duplicate and near-duplicate detection for documents, with OCR, storing only irreversible fingerprints"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Abhijit Chaudhry", email = "abhijit.chaudhry@seclore.com" }]
+maintainers = [{ name = "Abhijit Chaudhry", email = "abhijit.chaudhry@seclore.com" }]
+keywords = [
+    "deduplication", "near-duplicate", "minhash", "lsh", "jaccard",
+    "shingling", "ocr", "tika", "tesseract", "privacy", "document-similarity",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Text Processing :: Indexing",
+    "Topic :: Security",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+dependencies = ["requests>=2.31"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.4"]
+
+[project.urls]
+Homepage = "https://github.com/drona-jarvis-org/jarvis-dedup"
+Documentation = "https://github.com/drona-jarvis-org/jarvis-dedup/tree/main/docs"
+Repository = "https://github.com/drona-jarvis-org/jarvis-dedup"
+Issues = "https://github.com/drona-jarvis-org/jarvis-dedup/issues"
+Changelog = "https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/CHANGELOG.md"
+
+[project.scripts]
+jarvis-dedup = "jarvis_dedup.cli:main"
+
+# Storage backends are discovered through this group. A third-party package
+# publishing one here becomes usable as --store <name>://... with no code
+# change in jarvis_dedup. See docs/storage.md.
+[project.entry-points."jarvis_dedup.storage"]
+json = "jarvis_dedup.storage.json_backend:JsonBackend"
+sqlite = "jarvis_dedup.storage.sqlite_backend:SqliteBackend"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "jarvis_dedup.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 90
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]
