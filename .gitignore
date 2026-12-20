@@ -23,6 +23,36 @@ benchmarks/results_*.json
 input/*
 !input/.gitkeep
 
+# Credentials — never commit any of these ---------------------------------
+# A token in a file is leaked the moment it is pushed, and a public repo
+# cannot be un-pushed. scripts/check-secrets.sh enforces this at commit time;
+# these patterns stop the common accidents from being staged at all.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!**/public*.key
+*.p12
+*.pfx
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+*.keystore
+*.jks
+.netrc
+_netrc
+.git-credentials
+credentials.json
+service-account*.json
+secrets.json
+secrets.y*ml
+*_secret*
+*secret_key*
+.npmrc
+.pypirc
+
 # OS
 .DS_Store
 Thumbs.db

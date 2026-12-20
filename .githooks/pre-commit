@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Refuse to commit anything that looks like a credential.
+# Install with ./scripts/install-hooks.sh ; bypass once with --no-verify.
+exec "$(git rev-parse --show-toplevel)/scripts/check-secrets.sh" --staged
