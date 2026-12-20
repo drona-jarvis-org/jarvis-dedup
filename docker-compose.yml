@@ -14,7 +14,7 @@ services:
     # Pinned, not :latest. Tika version is part of what makes a fingerprint
     # reproducible: a different parser can return different text for the same
     # file, which changes the hash. Upgrade deliberately, then --rebuild.
-    image: apache/tika:3.0.0.0-full
+    image: apache/tika:4.3.0-1-full
     container_name: jarvis-dedup-tika
     ports:
       - "9998:9998"
