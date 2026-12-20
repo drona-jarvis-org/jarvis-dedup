@@ -28,8 +28,11 @@ from typing import Any
 
 try:                                  # Python 3.11+
     import tomllib
-except ModuleNotFoundError:           # pragma: no cover
-    tomllib = None                    # type: ignore[assignment]
+except ModuleNotFoundError:           # Python 3.10: the backport, pulled in
+    try:                              # by the `tomli` dependency marker
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError:       # pragma: no cover - config files are
+        tomllib = None                # type: ignore[assignment]  then ignored
 
 #: Every environment variable this project reads, with the setting it drives.
 #: Keep in step with docs/configuration.md - a test asserts they match.

@@ -180,3 +180,13 @@ def test_version_flag(capsys):
         cli.main(["--version"])
     assert exc.value.code == 0
     assert __version__ in capsys.readouterr().out
+
+
+def test_toml_parser_is_available_on_every_supported_python():
+    """Regression: Python 3.10 has no tomllib, which silently disabled
+    config files until the `tomli` backport was declared as a dependency."""
+    from jarvis_dedup import config as config_module
+
+    assert config_module.tomllib is not None, (
+        "no TOML parser available - config files would be silently ignored"
+    )
