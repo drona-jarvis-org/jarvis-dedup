@@ -50,6 +50,16 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
 
+  secrets:
+    name: secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # the whole history, not just the tip
+      - name: Scan every commit for credentials
+        run: ./scripts/check-secrets.sh --history
+
   build:
     runs-on: ubuntu-latest
     steps:

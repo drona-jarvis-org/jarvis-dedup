@@ -18,6 +18,22 @@ reach the fingerprint store, a report, or a log line, that change will not be
 merged. `tests/test_pipeline.py::test_db_stores_no_plaintext` greps the real
 store file on every run; please do not weaken it.
 
+## Install the hooks before your first commit
+
+```bash
+./scripts/install-hooks.sh
+```
+
+This points git at `.githooks/`, which refuses to commit or push anything
+that looks like a credential — tokens, keys, and the easy one to miss, a
+username and password embedded in a URL. CI runs the same scan over the whole
+history on every push, and GitHub push protection blocks known token formats
+at the remote.
+
+If it fires on a genuine false positive (a fixture, an example in the docs),
+`git commit --no-verify` gets past it. If it fires on something real, **revoke
+the credential first** — deleting it from the file does not un-leak it.
+
 ## Getting set up
 
 ```bash
@@ -42,6 +58,7 @@ need a running Tika server to exercise extraction itself:
 ```bash
 ./.venv/bin/python -m pytest          # must pass
 ./.venv/bin/ruff check .              # must be clean
+./scripts/check-secrets.sh --all      # must find nothing
 ```
 
 Please also:

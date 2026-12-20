@@ -52,6 +52,47 @@ What is *not* protected, and is documented rather than hidden:
   localhost or a trusted network; it is not hardened for hostile input and
   upstream Tika advisories apply.
 
+## Keeping credentials out of the repository
+
+Four independent layers, because any one of them can be bypassed:
+
+1. **`.gitignore`** covers the usual credential files, so they cannot be
+   staged by accident.
+2. **A pre-commit hook** (`./scripts/install-hooks.sh`) refuses to commit
+   anything matching a credential pattern, including a token or a
+   `user:password` pair embedded in a URL.
+3. **CI** runs the same scan across the entire history on every push.
+4. **GitHub push protection** blocks known token formats at the remote, even
+   if every local guard is skipped.
+
+Run the scan yourself at any time:
+
+```bash
+./scripts/check-secrets.sh --all        # working tree
+./scripts/check-secrets.sh --history    # every commit ever made
+```
+
+**If a credential is ever committed:** revoke it first, before anything else.
+Rewriting history does not help — the value was exposed the moment it was
+pushed, and forks, clones, caches and CI logs may still hold it. Revoke,
+then rewrite, in that order.
+
+A common way this happens is a remote URL with the token inlined:
+
+```bash
+git remote -v
+# origin  https://<A-REAL-TOKEN-HERE>@github.com/org/repo.git  <- leaked
+```
+
+That lives in `.git/config`, which git never pushes, so it will not appear in
+the repository — but it is exposed in screen shares, backups, support
+bundles and anything that copies the working directory. Fix it with:
+
+```bash
+git remote set-url origin https://github.com/org/repo.git
+gh auth login        # let the credential helper hold the token instead
+```
+
 ## Hardening checklist for production
 
 - Supply the key through `JARVIS_DEDUP_KEY` from a secrets manager rather than
