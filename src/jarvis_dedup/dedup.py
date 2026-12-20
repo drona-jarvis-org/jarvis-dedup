@@ -193,22 +193,14 @@ def find_near_duplicates(
         candidates = set(combinations(sorted(by_id), 2))
     else:
         bands, rows = select_bands(threshold, num_perm)
-        candidates = None
-        if backend is not None:
-            # An indexed store can shortlist from a persisted band index,
-            # which removes the in-memory index entirely (~9 KB/document).
-            stored = backend.candidate_pairs(bands, rows)
-            if stored is not None:
-                candidates = {p for p in stored if p[0] in by_id and p[1] in by_id}
-        if candidates is None:
-            buckets: dict[tuple, list[str]] = {}
-            for record in usable:
-                for key in band_keys(record["minhash"], bands, rows):
-                    buckets.setdefault(key, []).append(record["file_id"])
-            candidates = set()
-            for members in buckets.values():
-                if len(members) > 1:
-                    candidates.update(combinations(sorted(set(members)), 2))
+        # An indexed store can shortlist from a persisted band index, which
+        # removes the in-memory index entirely (~9 KB/document). A backend
+        # that has no such index returns None, and we build one here instead.
+        stored = backend.candidate_pairs(bands, rows) if backend is not None else None
+        if stored is not None:
+            candidates = {p for p in stored if p[0] in by_id and p[1] in by_id}
+        else:
+            candidates = _index_in_memory(usable, bands, rows)
 
     scored: list[Pair] = []
     accepted: list[Pair] = []
@@ -243,6 +235,25 @@ def find_near_duplicates(
             )
         )
     return groups, scored, len(candidates), bands, rows
+
+
+def _index_in_memory(
+    usable: list[dict], bands: int, rows: int
+) -> set[tuple[str, str]]:
+    """Build an LSH band index in memory and read the candidate pairs off it.
+
+    Used when the store has no band index of its own (the JSON backend), or
+    when no backend was supplied at all.
+    """
+    buckets: dict[tuple, list[str]] = {}
+    for record in usable:
+        for key in band_keys(record["minhash"], bands, rows):
+            buckets.setdefault(key, []).append(record["file_id"])
+    candidates: set[tuple[str, str]] = set()
+    for members in buckets.values():
+        if len(members) > 1:
+            candidates.update(combinations(sorted(set(members)), 2))
+    return candidates
 
 
 def _similarity(

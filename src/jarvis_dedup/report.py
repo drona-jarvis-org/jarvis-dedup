@@ -143,7 +143,7 @@ def build_file_rows(
         else:
             verdict, score = "unique", (top[0] if top else 0.0)
 
-        peers = set()
+        peers: set[str] = set()
         for group in (byte_group, content_group, near_group):
             if group:
                 peers.update(m for m in group.members if m != file_id)

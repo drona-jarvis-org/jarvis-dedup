@@ -8,6 +8,61 @@ While the major version is 0, the public API may change between minor
 versions. Anything that changes a *fingerprint* is called out explicitly,
 because it means existing stores must be rebuilt.
 
+## [0.3.0] - 2026-12-20
+
+Throughput and robustness. Nothing here changes a fingerprint, so **existing
+stores remain valid and do not need rebuilding.**
+
+### Added
+- **Parallel extraction** (`--workers N`, `JARVIS_DEDUP_WORKERS`). Extraction
+  is dominated by waiting on Tika over HTTP — a measured 634 ms for OCR on a
+  PNG against 22 ms for plain text — so the work is I/O-bound and threads
+  convert almost directly into wall-clock savings. Measured **3.4× faster**
+  on a 34-file corpus with 10 OCR'd images (4.31 s → 1.27 s at 8 workers).
+  Defaults to `2 × CPU count`, capped at 16.
+
+  The result does not depend on the worker count. A scan runs in three
+  phases — triage, extract, commit — and only the middle one is parallel;
+  records are committed in discovery order whatever order the workers finish
+  in. Verified both by a test that runs the same corpus at 1 and 8 workers
+  and compares the stores, and against the real 34-file corpus at 1 and 16
+  workers, where all 34 records, including all 10 OCR'd images, came out
+  bit-identical.
+- **Automatic retries for Tika requests** (`JARVIS_DEDUP_TIKA_MAX_RETRIES`,
+  default 3). A dropped connection, a timeout, or a 408/429/5xx is retried
+  with exponential backoff and full jitter, capped at 30 s. Previously a
+  single transient blip permanently marked a document as failed — a real
+  risk on a corpus large enough to take hours. A 4xx other than 429 is
+  **not** retried: it means the document is unparseable, so retrying only
+  wastes time.
+- **Progress reporting** during long scans: a rate and an estimated time
+  remaining, logged periodically rather than per file.
+- `docker-compose.yml` for Tika with Tesseract already in it — previously
+  the fiddliest part of getting started. Pinned, not `:latest`, because the
+  Tika version is part of what makes a fingerprint reproducible.
+- `py.typed` marker (PEP 561). The package has always carried the
+  `Typing :: Typed` classifier, but without this marker a type checker in a
+  downstream project ignored every annotation. **mypy now runs in CI.**
+- A coverage floor in CI (85%; the suite is at 91%), so coverage cannot
+  slide quietly.
+- `CODE_OF_CONDUCT.md`, `.github/dependabot.yml`, and a release workflow
+  that publishes to PyPI via Trusted Publishing — no stored API token.
+
+### Changed
+- `TikaExtractor` is now safe to use from several threads: each thread gets
+  its own `requests.Session`, since `Session` is not documented as
+  thread-safe. An explicitly injected session is still shared, which is what
+  the test suite relies on.
+- Near-duplicate candidate generation was restructured so the candidate set
+  is never transiently `None`; the in-memory band index moved into
+  `_index_in_memory`. Behaviour is unchanged.
+
+### Fixed
+- A retried upload sent an already-consumed file handle, which would have
+  PUT an empty body on the second attempt and returned no text for a
+  perfectly good document. Found while writing the retry tests; the bug
+  never shipped, and there is now a test pinning the behaviour.
+
 ## [0.2.0] - 2026-12-20
 
 First public release.
@@ -32,8 +87,8 @@ First public release.
 - `--store` selects the fingerprint store; `--version` prints the version.
 - `benchmarks/` — the three scripts that produced every performance figure in
   the documentation, so the numbers can be re-checked on other hardware.
-- Open-source scaffolding: MIT licence, contributing guide, code of conduct,
-  security policy, CI across Python 3.10–3.13.
+- Open-source scaffolding: MIT licence, contributing guide, security policy,
+  CI across Python 3.10–3.13.
 
 ### Changed
 - `--db` is still accepted but hidden; prefer `--store`.

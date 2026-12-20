@@ -1,0 +1,33 @@
+# Keep dependencies and CI actions current without anyone having to remember.
+# A security fix in `requests` reaching this repo should not depend on the
+# maintainer happening to read an advisory.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: ["dependencies"]
+    groups:
+      # One PR for routine dev-tool bumps instead of four; security updates
+      # still arrive on their own and are not batched away.
+      dev-tooling:
+        patterns: ["pytest*", "ruff", "mypy", "types-*"]
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "ci"]
+
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+    labels: ["dependencies"]
+    # Tika's version changes extracted text, and therefore fingerprints.
+    # A bump here is a deliberate decision that needs a --rebuild, so it
+    # gets its own PR to be reviewed, never grouped.
+    open-pull-requests-limit: 2

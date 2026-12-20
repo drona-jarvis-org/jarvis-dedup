@@ -13,12 +13,23 @@ invoked directly from Python.
 from __future__ import annotations
 
 import json
+import logging
+import random
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import requests
 
 from .config import TikaConfig
+
+log = logging.getLogger("jarvis_dedup.extract")
+
+#: HTTP statuses worth another attempt. 429 is Tika's back-pressure signal and
+#: 5xx covers a server still warming up or briefly out of worker threads. A
+#: 4xx other than 429 means the request itself is wrong, so retrying is futile.
+RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 
 # Tika reports which parsers handled the stream here; the Tesseract entry is
 # how we know OCR actually ran rather than being merely enabled.
@@ -53,20 +64,95 @@ class Extraction:
 
 
 class TikaExtractor:
-    """Thin, explicit client for a Tika Server."""
+    """Thin, explicit client for a Tika Server.
+
+    Safe to share across threads. ``requests.Session`` is not documented as
+    thread-safe, so each thread gets its own unless a session is injected
+    (which the test suite does, with a stub that has no shared state).
+
+    Every request is retried with exponential backoff and full jitter on the
+    failures that are worth retrying - a dropped connection, a timeout, or a
+    server that is warming up or shedding load. Without this, one transient
+    blip in a multi-hour scan permanently marks a file as failed.
+    """
 
     def __init__(self, config: TikaConfig | None = None, session=None) -> None:
         self.config = config or TikaConfig()
-        self.session = session or requests.Session()
+        self._injected = session
+        self._local = threading.local()
+
+    @property
+    def session(self):
+        """This thread's session - or the injected one, shared by design."""
+        if self._injected is not None:
+            return self._injected
+        existing = getattr(self._local, "session", None)
+        if existing is None:
+            existing = requests.Session()
+            self._local.session = existing
+        return existing
+
+    def _backoff(self, attempt: int) -> float:
+        """Exponential backoff with full jitter.
+
+        Full jitter (random between 0 and the cap) rather than a fixed sleep:
+        with several workers, a synchronised retry would hit a struggling
+        server with exactly the burst that made it struggle.
+        """
+        ceiling = self.config.retry_backoff_seconds * (2 ** attempt)
+        return random.uniform(0.0, min(ceiling, self.config.retry_backoff_max_seconds))
+
+    def _request(self, method: str, url: str, *, what: str, **kwargs):
+        """Issue one Tika request, retrying the failures worth retrying.
+
+        Returns the response. Raises TikaUnavailable when the server could not
+        be reached at all after every attempt.
+        """
+        attempts = max(1, self.config.max_retries + 1)
+        last_error: Exception | None = None
+        # Popped once: a retry needs to call it again, so it must survive the
+        # loop. The body is reopened per attempt because a failed request has
+        # already consumed the stream.
+        body_factory = kwargs.pop("body_factory", None)
+
+        for attempt in range(attempts):
+            if attempt:
+                delay = self._backoff(attempt - 1)
+                log.debug("retry %d/%d for %s in %.2fs",
+                          attempt, attempts - 1, what, delay)
+                time.sleep(delay)
+            opened = body_factory() if body_factory is not None else None
+            try:
+                if opened is not None:
+                    kwargs["data"] = opened
+                response = self.session.request(method, url, **kwargs)
+            except requests.RequestException as exc:
+                last_error = exc
+                continue
+            finally:
+                if opened is not None:
+                    opened.close()
+                    kwargs.pop("data", None)
+
+            if response.status_code in RETRYABLE_STATUS and attempt < attempts - 1:
+                last_error = TikaUnavailable(
+                    f"Tika returned HTTP {response.status_code} for {what}")
+                continue
+            return response
+
+        raise TikaUnavailable(
+            f"Tika request failed for {what} after {attempts} attempt(s): "
+            f"{last_error}"
+        ) from last_error
 
     # -- health -----------------------------------------------------------
     def version(self) -> str:
         """Return the server version string, e.g. ``Apache Tika 2.9.2``."""
         url = f"{self.config.url.rstrip('/')}/version"
         try:
-            response = self.session.get(url, timeout=10)
+            response = self._request("GET", url, what="version", timeout=10)
             response.raise_for_status()
-        except requests.RequestException as exc:
+        except (requests.RequestException, TikaUnavailable) as exc:
             raise TikaUnavailable(
                 f"Cannot reach Tika Server at {self.config.url}: {exc}. "
                 "Start one with scripts/start_tika.sh"
@@ -81,7 +167,8 @@ class TikaExtractor:
         """
         url = f"{self.config.url.rstrip('/')}/parsers"
         try:
-            response = self.session.get(url, timeout=15, headers={"Accept": "text/plain"})
+            response = self._request("GET", url, what="parser list", timeout=15,
+                                     headers={"Accept": "text/plain"})
             response.raise_for_status()
         except requests.RequestException as exc:
             raise TikaUnavailable(f"Cannot list Tika parsers: {exc}") from exc
@@ -91,17 +178,13 @@ class TikaExtractor:
     def extract(self, path: Path) -> Extraction:
         """Extract text (with OCR where applicable) from a single file."""
         url = f"{self.config.url.rstrip('/')}/rmeta/text"
-        headers = self.config.headers()
-        try:
-            with open(path, "rb") as handle:
-                response = self.session.put(
-                    url,
-                    data=handle,
-                    headers=headers,
-                    timeout=self.config.timeout_seconds,
-                )
-        except requests.RequestException as exc:
-            raise TikaUnavailable(f"Tika request failed for {path.name}: {exc}") from exc
+        response = self._request(
+            "PUT", url,
+            what=path.name,
+            body_factory=lambda: open(path, "rb"),
+            headers=self.config.headers(),
+            timeout=self.config.timeout_seconds,
+        )
 
         if response.status_code == 422:
             raise TikaExtractionError(f"Tika could not parse {path.name} (HTTP 422)")

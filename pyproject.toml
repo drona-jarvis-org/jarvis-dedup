@@ -38,7 +38,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.4"]
+dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.4", "mypy>=1.8", "types-requests"]
 
 [project.urls]
 Homepage = "https://github.com/drona-jarvis-org/jarvis-dedup"
@@ -60,6 +60,12 @@ sqlite = "jarvis_dedup.storage.sqlite_backend:SqliteBackend"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# PEP 561: without this marker the `Typing :: Typed` classifier is a promise
+# the package does not keep - a type checker in a downstream project ignores
+# our annotations entirely.
+[tool.setuptools.package-data]
+jarvis_dedup = ["py.typed"]
+
 [tool.setuptools.dynamic]
 version = { attr = "jarvis_dedup.__version__" }
 
@@ -78,3 +84,25 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E402"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/jarvis_dedup"]
+# Pragmatic rather than strict: the goal is to catch real type errors in a
+# codebase that was not written type-first, not to win a purity contest.
+# `disallow_untyped_defs` is deliberately off - turning it on would mean
+# annotating every test helper for no safety gain.
+warn_unused_configs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+[[tool.mypy.overrides]]
+# We check against the OLDEST supported version (3.10), where `tomllib` is
+# not in the standard library at all - so mypy cannot resolve it and is
+# right not to. At runtime the import is guarded and falls back to the
+# `tomli` backport, which has no stubs either. Both are used for one call,
+# `load()`, so there is nothing here worth type-checking.
+module = ["tomli", "tomllib"]
+ignore_missing_imports = true

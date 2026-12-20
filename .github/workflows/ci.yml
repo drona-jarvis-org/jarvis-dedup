@@ -50,6 +50,34 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check .
 
+  types:
+    name: type check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # Checked against the OLDEST supported version: that is where the
+          # version-dependent imports actually differ.
+          python-version: "3.10"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: mypy
+
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[dev]"
+      # A floor, not a target. It exists to stop coverage sliding quietly,
+      # and sits just under where the suite is today so an honest refactor
+      # does not trip it.
+      - run: pytest -q --cov=jarvis_dedup --cov-report=term-missing --cov-fail-under=85
+
   secrets:
     name: secret scan
     runs-on: ubuntu-latest
