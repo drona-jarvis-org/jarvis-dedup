@@ -137,7 +137,8 @@ def test_every_env_var_is_documented():
     source = Path(__file__).parent.parent / "src/jarvis_dedup"
     used: set[str] = set()
     for path in source.rglob("*.py"):
-        used.update(re.findall(r"JARVIS_DEDUP_[A-Z0-9_]+", path.read_text()))
+        text = path.read_text(encoding="utf-8")   # not the Windows default
+        used.update(re.findall(r"JARVIS_DEDUP_[A-Z0-9_]+", text))
     undocumented = used - set(ENV_VARS)
     assert not undocumented, f"undocumented environment variables: {undocumented}"
 
