@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# jarvis-dedup runtime output ------------------------------------------------
+# The store holds no document text, but it is machine-specific and can be
+# large; the key and the opt-in text store must never be committed.
+db/
+logs/
+reports/
+benchmarks/results_*.json
+
+# Documents being scanned. Never commit these.
+input/*
+!input/.gitkeep
+
+# OS
+.DS_Store
+Thumbs.db

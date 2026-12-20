@@ -1,0 +1,59 @@
+flowchart TD
+    subgraph IN["input/"]
+        F["PDF · DOCX · PNG/JPG scans · TXT · HTML"]
+    end
+
+    F --> D["1 · DISCOVER<br/>sorted walk · SHA-256 of raw bytes<br/><i>SHA-256 = incremental cache key</i>"]
+    D -- "unchanged" --> CACHE["reuse stored fingerprint"]
+    D -- "new / changed" --> T
+
+    subgraph TIKA["2 · EXTRACT — Apache Tika Server (only text source)"]
+        T["PUT /rmeta/text"]
+        T --> TP["AutoDetectParser<br/>PDFBox · POI · Html"]
+        T --> TO["TesseractOCRParser<br/>images + scanned PDFs"]
+    end
+
+    TP --> N
+    TO --> N
+
+    N["3 · NORMALISE (v1)<br/>NFKC · strip zero-width/control<br/>rejoin hyphenated breaks · casefold<br/>non-alphanumeric ⇒ space"]
+
+    N --> FP
+
+    subgraph FPS["4 · FINGERPRINT — text destroyed after this step"]
+        FP["HMAC-SHA256 key"]
+        FP --> CH["content_hash<br/><i>exact-duplicate key</i>"]
+        FP --> SH["5-word shingles → 61-bit keyed hashes<br/><i>stored: exact Jaccard</i>"]
+        SH --> MH["MinHash · 128 perms · seed 1<br/><i>near-duplicate signature</i>"]
+    end
+
+    CH --> DB
+    MH --> DB
+    CACHE --> ENG
+
+    DB[("5 · db/fingerprints.json<br/>file_name · file_sha256 · content_hash<br/>minhash[128] · token_count · ocr_used<br/><b>no text, ever</b>")]
+
+    DB --> ENG
+
+    subgraph ENGINE["6 · DEDUP ENGINE"]
+        ENG["records"]
+        ENG --> T0["T0 · byte-identical<br/>bucket by file_sha256"]
+        ENG --> T1["T1 · exact content duplicate<br/>bucket by content_hash"]
+        ENG --> T2A{"n &lt; 500 ?"}
+        T2A -- yes --> BF["all-pairs compare<br/><i>exact, zero recall loss</i>"]
+        T2A -- no --> LSH["MinHash LSH<br/>16 bands × 8 rows<br/>recall@0.95 ≈ 1.00"]
+        BF --> VER
+        LSH --> VER["verify pair<br/>exact Jaccard ≥ 0.95<br/><i>--approx: MinHash estimate</i>"]
+        VER --> UF["union-find<br/>connected components"]
+    end
+
+    T0 --> R
+    T1 --> R
+    UF --> R
+
+    R["7 · REPORT<br/>reports/latest.json · logs/run_*.log<br/>names + hashes + similarity only"]
+
+    classDef secret fill:#fde8e8,stroke:#c53030,color:#742a2a
+    classDef safe fill:#e6f4ea,stroke:#2f855a,color:#22543d
+    class F,T,TP,TO,N secret
+    class CH,SH,MH,DB,T0,T1,LSH,BF,VER,UF,R safe
