@@ -85,6 +85,7 @@ supply the key so it never touches disk. It must be at least 32 bytes
 | `max_pair_scores` | `JARVIS_DEDUP_MAX_PAIR_SCORES` | — | `2000` | cap on pair scores written into a report |
 | `max_file_mb` | `JARVIS_DEDUP_MAX_FILE_MB` | — | `200` | files larger than this are recorded as skipped |
 | `follow_symlinks` | `JARVIS_DEDUP_FOLLOW_SYMLINKS` | — | `false` | follow symlinks while walking the input folder |
+| `workers` | `JARVIS_DEDUP_WORKERS` | `--workers` | `0` (auto) | parallel extraction workers — see [Throughput](#throughput) |
 
 **On `near_threshold`.** 0.95 is a literature default, not a measurement on
 your data. Shingling amplifies every difference by the shingle size, so the
@@ -128,6 +129,8 @@ estimate — measured mean error 0.0092, mis-sorting roughly 1 pair in 200 at a
 |---|---|---|---|---|
 | `tika.url` | `JARVIS_DEDUP_TIKA_URL` | `--tika-url` | `http://localhost:9998` | Tika Server base URL |
 | `tika.timeout_seconds` | `JARVIS_DEDUP_TIKA_TIMEOUT` | — | `300` | per-request timeout |
+| `tika.max_retries` | `JARVIS_DEDUP_TIKA_MAX_RETRIES` | — | `3` | retries per request on a dropped connection, timeout, or 429/5xx |
+| `tika.retry_backoff_seconds` | `JARVIS_DEDUP_TIKA_RETRY_BACKOFF` | — | `0.5` | first retry delay; doubles each attempt, with full jitter, capped at 30 s |
 | `tika.ocr_language` | `JARVIS_DEDUP_OCR_LANGUAGE` | `--ocr-language` | `eng` | Tesseract languages, e.g. `eng+hin` |
 | `tika.ocr_timeout_seconds` | `JARVIS_DEDUP_OCR_TIMEOUT` | — | `300` | OCR timeout |
 | `tika.ocr_page_seg_mode` | `JARVIS_DEDUP_OCR_PSM` | `--ocr-psm` | Tesseract's own (3) | page segmentation mode |
@@ -146,6 +149,47 @@ screenshots and low-resolution images where text is not in paragraphs —
 measured on a 96 DPI screenshot of seven ID numbers, it went from 4 of 7
 digits correct to 7 of 7. It is *worse* on images embedded in documents, so it
 is not the default. Pick it per corpus.
+
+## Throughput
+
+Extraction is the slow part of a scan, and almost all of that time is spent
+waiting for Tika to answer over HTTP — a measured 634 ms for OCR on a PNG
+against 22 ms for a plain text file. While a worker waits, it is doing
+nothing and holds no lock, so running several in parallel converts almost
+directly into wall-clock savings.
+
+`workers` controls how many run at once:
+
+| value | meaning |
+|---|---|
+| `0` (default) | auto: `2 × CPU count`, capped at 16 |
+| `1` | fully sequential — easiest to read in the logs when debugging |
+| `n` | exactly `n` threads |
+
+```bash
+jarvis-dedup run --workers 8
+```
+
+**The result does not depend on this number.** The scan runs in three phases
+— triage, extract, commit — and only the middle one is parallel. Records are
+written to the store in the order the files were discovered, whatever order
+the workers happened to finish in, so a scan with 1 worker and a scan with 16
+leave byte-identical databases. A test asserts exactly this.
+
+Two things bound how high it is worth going:
+
+- **The Tika server, not the client.** Tika runs a bounded pool of its own.
+  Pushing far past it means requests queue inside Tika, and under enough load
+  it starts replying 503 — which costs a retry rather than saving time. The
+  cap of 16 is there for that reason.
+- **Tesseract is CPU-bound on the server.** If Tika and your scan share a
+  machine, OCR workers compete with each other for the same cores; more
+  threads past the core count buys little.
+
+Retries are separate from, and complementary to, this: with many workers a
+busy server is likelier to shed a request, and `tika.max_retries` is what
+stops that from turning into a permanently failed file. Backoff uses full
+jitter so that parallel workers do not retry in lockstep.
 
 ## Worked examples
 

@@ -1,0 +1,42 @@
+# Apache Tika Server with Tesseract OCR built in.
+#
+#     docker compose up -d        # start it
+#     jarvis-dedup doctor         # confirm the server and OCR are both up
+#     docker compose down         # stop it
+#
+# The `-full` image is the one that matters: the plain `apache/tika` image
+# has no Tesseract, and a Tika without Tesseract does not fail on an image -
+# it quietly returns empty text, so every scanned document looks like it has
+# no content. `jarvis-dedup doctor` checks for exactly this and warns.
+
+services:
+  tika:
+    # Pinned, not :latest. Tika version is part of what makes a fingerprint
+    # reproducible: a different parser can return different text for the same
+    # file, which changes the hash. Upgrade deliberately, then --rebuild.
+    image: apache/tika:3.0.0.0-full
+    container_name: jarvis-dedup-tika
+    ports:
+      - "9998:9998"
+    restart: unless-stopped
+    # OCR is CPU-bound and runs inside this container. Raise these if you
+    # scan large image corpora; lower them to stay a good neighbour on a
+    # shared machine.
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 4G
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:9998/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # The server handles untrusted documents, so give it nothing it does not
+    # need: no new privileges, no writable root, and no network access out.
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp

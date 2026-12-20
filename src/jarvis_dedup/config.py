@@ -24,15 +24,18 @@ import os
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-try:                                  # Python 3.11+
+if TYPE_CHECKING:
     import tomllib
-except ModuleNotFoundError:           # Python 3.10: the backport, pulled in
-    try:                              # by the `tomli` dependency marker
-        import tomli as tomllib  # type: ignore[no-redef]
-    except ModuleNotFoundError:       # pragma: no cover - config files are
-        tomllib = None                # type: ignore[assignment]  then ignored
+else:
+    try:                              # Python 3.11+
+        import tomllib
+    except ModuleNotFoundError:       # Python 3.10: the backport, pulled in
+        try:                          # by the `tomli` dependency marker
+            import tomli as tomllib
+        except ModuleNotFoundError:   # pragma: no cover - config files are
+            tomllib = None            # then simply ignored
 
 #: Every environment variable this project reads, with the setting it drives.
 #: Keep in step with docs/configuration.md - a test asserts they match.
@@ -55,8 +58,11 @@ ENV_VARS: dict[str, str] = {
     "JARVIS_DEDUP_NUM_PERM": "MinHash permutations",
     "JARVIS_DEDUP_MINHASH_SEED": "MinHash permutation seed",
     "JARVIS_DEDUP_STORE_SHINGLE_HASHES": "exact Jaccard (true) vs estimate (false)",
+    "JARVIS_DEDUP_WORKERS": "parallel extraction workers (0 = auto)",
     "JARVIS_DEDUP_TIKA_URL": "Tika Server base URL",
     "JARVIS_DEDUP_TIKA_TIMEOUT": "per-request timeout, seconds",
+    "JARVIS_DEDUP_TIKA_MAX_RETRIES": "retries per Tika request before giving up",
+    "JARVIS_DEDUP_TIKA_RETRY_BACKOFF": "first retry delay, seconds (doubles)",
     "JARVIS_DEDUP_OCR_LANGUAGE": "Tesseract language(s), e.g. eng or eng+deu",
     "JARVIS_DEDUP_OCR_TIMEOUT": "OCR timeout, seconds",
     "JARVIS_DEDUP_OCR_PSM": "Tesseract page segmentation mode",
@@ -120,7 +126,7 @@ class FingerprintParams:
     def from_env(cls, overrides: dict | None = None) -> FingerprintParams:
         values = {k: v for k, v in (overrides or {}).items()
                   if k in {f.name for f in fields(cls)}}
-        mapping = {
+        mapping: dict[str, tuple[str, Callable]] = {
             "JARVIS_DEDUP_SHINGLE_SIZE": ("shingle_size", int),
             "JARVIS_DEDUP_NUM_PERM": ("num_perm", int),
             "JARVIS_DEDUP_MINHASH_SEED": ("minhash_seed", int),
@@ -159,6 +165,12 @@ class TikaConfig:
 
     url: str = "http://localhost:9998"
     timeout_seconds: int = 300
+    #: Retries per request on a dropped connection, a timeout, or a 429/5xx.
+    #: These change only HOW HARD we try to get the text, never WHAT text we
+    #: get, so they are deliberately absent from settings_id().
+    max_retries: int = 3
+    retry_backoff_seconds: float = 0.5
+    retry_backoff_max_seconds: float = 30.0
     ocr_language: str = "eng"
     ocr_timeout_seconds: int = 300
     # Tesseract page segmentation mode. None = Tesseract's own default (3,
@@ -180,6 +192,8 @@ class TikaConfig:
         mapping: dict[str, tuple[str, Callable]] = {
             "JARVIS_DEDUP_TIKA_URL": ("url", str),
             "JARVIS_DEDUP_TIKA_TIMEOUT": ("timeout_seconds", int),
+            "JARVIS_DEDUP_TIKA_MAX_RETRIES": ("max_retries", int),
+            "JARVIS_DEDUP_TIKA_RETRY_BACKOFF": ("retry_backoff_seconds", float),
             "JARVIS_DEDUP_OCR_LANGUAGE": ("ocr_language", str),
             "JARVIS_DEDUP_OCR_TIMEOUT": ("ocr_timeout_seconds", int),
             "JARVIS_DEDUP_OCR_PSM": ("ocr_page_seg_mode", str),
@@ -242,6 +256,12 @@ class Config:
 
     near_threshold: float = 0.95
     max_file_mb: int = 200
+    #: Parallel extraction workers. Extraction is dominated by waiting on
+    #: Tika over HTTP (OCR on an image takes ~0.6 s), so threads - not
+    #: processes - are the right tool: the GIL is released for the whole
+    #: request. 0 means "pick for me". The result is byte-identical
+    #: regardless of this value; only the wall-clock time changes.
+    workers: int = 0
     follow_symlinks: bool = False
     #: Corpus size at which LSH shortlisting replaces all-pairs comparison.
     #: Below it every pair is compared, which is exact and has no recall loss.
@@ -263,6 +283,18 @@ class Config:
                 value = self.root / value
             setattr(self, name, value)
         self.store_dsn = _resolve_store_dsn(str(self.store_dsn), self.root)
+
+    def effective_workers(self) -> int:
+        """Resolve ``workers=0`` into a real thread count.
+
+        The work is I/O-bound, so the useful count is not the core count.
+        We allow more threads than cores but cap at 16: beyond that the Tika
+        server, not the client, becomes the bottleneck, and a flood of
+        concurrent OCR jobs will make it start shedding requests.
+        """
+        if self.workers > 0:
+            return self.workers
+        return max(1, min(16, (os.cpu_count() or 4) * 2))
 
     # -- backwards compatibility -----------------------------------------
     @property
@@ -299,6 +331,7 @@ class Config:
             "report_dir": ("JARVIS_DEDUP_REPORT_DIR", cls.report_dir),
             "near_threshold": ("JARVIS_DEDUP_THRESHOLD", cls.near_threshold),
             "max_file_mb": ("JARVIS_DEDUP_MAX_FILE_MB", cls.max_file_mb),
+            "workers": ("JARVIS_DEDUP_WORKERS", cls.workers),
             "follow_symlinks": ("JARVIS_DEDUP_FOLLOW_SYMLINKS", cls.follow_symlinks),
             "lsh_min_files": ("JARVIS_DEDUP_LSH_MIN_FILES", cls.lsh_min_files),
             "max_pair_scores": ("JARVIS_DEDUP_MAX_PAIR_SCORES", cls.max_pair_scores),
@@ -331,6 +364,8 @@ class Config:
             "report_dir": str(self.report_dir),
             "near_threshold": self.near_threshold,
             "max_file_mb": self.max_file_mb,
+            "workers": self.workers,
+            "effective_workers": self.effective_workers(),
             "follow_symlinks": self.follow_symlinks,
             "lsh_min_files": self.lsh_min_files,
             "max_pair_scores": self.max_pair_scores,

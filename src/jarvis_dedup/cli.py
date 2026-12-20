@@ -39,7 +39,10 @@ def setup_logging(log_dir: Path, stamp: str, verbose: bool) -> Path:
         return _LOG_PATH
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"run_{stamp}.log"
-    handlers = [logging.FileHandler(log_path, encoding="utf-8"), logging.StreamHandler(sys.stdout)]
+    handlers: list[logging.Handler] = [
+        logging.FileHandler(log_path, encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ]
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)-7s %(message)s",
@@ -71,6 +74,9 @@ def build_config(args: argparse.Namespace) -> Config:
         config.tika.ocr_page_seg_mode = args.ocr_psm
     if getattr(args, "threshold", None) is not None:
         config.near_threshold = args.threshold
+    if getattr(args, "workers", None) is not None:
+        config.workers = args.workers
+        config.sources["workers"] = "cli"
     config.params = FingerprintParams(
         shingle_size=getattr(args, "shingle_size", None) or config.params.shingle_size,
         num_perm=getattr(args, "num_perm", None) or config.params.num_perm,
@@ -124,7 +130,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     config = build_config(args)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     log_path = setup_logging(config.log_dir, stamp, args.verbose)
-    log.info("scan starting  input=%s store=%s", config.input_dir, config.store_dsn)
+    log.info("scan starting  input=%s store=%s workers=%d",
+             config.input_dir, config.store_dsn, config.effective_workers())
 
     store, key = open_store(config, args.rebuild)
 
@@ -165,6 +172,7 @@ def cmd_scan(args: argparse.Namespace) -> int:
         stats = scan(
             config, store, key, extractor,
             rebuild=args.rebuild, prune=not args.no_prune, text_store=text_store,
+            workers=config.effective_workers(),
         )
     except TikaUnavailable as exc:
         log.error("aborted: %s", exc)
@@ -221,7 +229,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     log.info("json report: %s (and %s)", timestamped, latest)
 
     if not getattr(args, "no_html", False):
-        texts, stale = None, {}
+        texts: dict | None = None
+        stale: dict = {}
         if config.text_path.exists():
             fresh, stale = TextStore(config.text_path).load().reconcile(store.files)
             texts = fresh or None
@@ -386,6 +395,11 @@ def build_parser() -> argparse.ArgumentParser:
                      "Try 11 (sparse text) for screenshots and low-DPI images - it "
                      "is far more accurate on text that is not in paragraphs.",
             )
+            p.add_argument(
+                "--workers", type=int, metavar="N",
+                help="parallel extraction workers (default: auto, 2x CPUs "
+                     "capped at 16; 1 = sequential). Results are identical "
+                     "either way - only the wall-clock time changes.")
             p.add_argument("--rebuild", action="store_true", help="ignore cached fingerprints")
             p.add_argument("--no-prune", action="store_true", help="keep records for deleted files")
 

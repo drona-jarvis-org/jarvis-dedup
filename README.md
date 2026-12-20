@@ -3,6 +3,8 @@
 [![CI](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml/badge.svg)](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](#development)
+[![Checked with mypy](https://img.shields.io/badge/mypy-checked-blue)](https://mypy-lang.org/)
 
 **Find duplicate and near-duplicate documents — including scanned images —
 without ever storing the documents.**
@@ -66,27 +68,38 @@ parse or OCR is unavailable.
 
 ## Install
 
+Three commands, start to finish:
+
 ```bash
-git clone https://github.com/drona-jarvis-org/jarvis-dedup.git
-cd jarvis-dedup
-python3 -m venv .venv
-./.venv/bin/pip install -e .
+git clone https://github.com/drona-jarvis-org/jarvis-dedup.git && cd jarvis-dedup
+pip install -e .
+docker compose up -d        # Apache Tika + Tesseract OCR
 ```
 
-Text extraction runs through an [Apache Tika](https://tika.apache.org/)
-server. The helper script picks Docker when available and otherwise falls back
-to a cached JAR:
+```bash
+jarvis-dedup doctor         # confirms the server, OCR and paths
+```
+
+### About that Tika server
+
+All text extraction — every format, plus OCR — goes through an
+[Apache Tika](https://tika.apache.org/) server. Nothing else reads your
+files. `docker compose up -d` is the path of least resistance because the
+image it pins already contains
+[Tesseract](https://tesseract-ocr.github.io/).
+
+No Docker? A helper script falls back to a cached JAR:
 
 ```bash
 ./scripts/start_tika.sh -d        # background; waits until it answers
-./.venv/bin/jarvis-dedup doctor   # checks the server, OCR, paths
 ```
 
-For OCR on images you also need [Tesseract](https://tesseract-ocr.github.io/).
-The Docker route bundles it; the JAR route needs it installed
-(`brew install tesseract`, `apt install tesseract-ocr`). Without it, text
-formats still work and images simply yield no text — reported clearly rather
-than silently.
+That route needs Tesseract installed separately (`brew install tesseract`,
+`apt install tesseract-ocr`). **This matters more than it sounds:** a Tika
+server without Tesseract does not fail on an image — it quietly returns
+empty text, so every scanned document looks blank. `doctor` checks for
+exactly this and says so rather than letting you find out from a confusing
+report.
 
 ## Use
 
@@ -115,6 +128,7 @@ jarvis-dedup run --store sqlite:///fp.db # indexed store, for large corpora
 jarvis-dedup run --approx                # ~9x smaller store, estimated scores
 jarvis-dedup run --with-text             # store text so the HTML modal works
 jarvis-dedup run --rebuild               # ignore cached fingerprints
+jarvis-dedup run --workers 8             # parallel extraction (default: auto)
 ```
 
 Outputs:
@@ -300,15 +314,44 @@ corpus has images, reading dominates everything else by roughly 60×:
 |---|---|---|---|---|---|
 | 22 ms | 23 ms | 26 ms | 27 ms | 166 ms | **634 ms** |
 
+**Extraction runs in parallel** (`--workers`, default `2 × CPUs` capped at
+16). Measured on the 34-file corpus above, 10 of them images needing OCR:
+
+| workers | wall clock |
+|---|---|
+| 1 | 4.31 s |
+| 4 | 1.36 s |
+| 8 | **1.27 s** (3.4×) |
+| 16 | 1.18 s |
+
+The speedup comes from the fact that a worker waiting on Tika holds no lock
+and burns no CPU. It flattens out once the Tika server, not the client,
+becomes the limit — Tesseract is CPU-bound on the server side.
+
+**The worker count does not change the answer.** Only extraction is
+parallel; records are committed in discovery order regardless of which
+worker finished first. Running the 34-file corpus at 1 worker and at 16
+produced bit-identical stores, all 10 OCR'd images included, and a test
+asserts this on every CI run.
+
 **At 100,000 documents:**
 
 | | |
 |---|---|
-| fingerprint build | 1,046 s (17 min, single-threaded; parallelises) |
+| fingerprint build | 1,046 s (17 min) — see the note below |
 | shortlist index build | 11.6 s |
 | shortlisting | 0.06 s → **2,041 candidate pairs** from 4,999,950,000 |
 | verification | 0.03 s |
 | **search total** | **11.72 s** (exhaustive would be 7.4 hours) |
+
+**A caveat on that 1,046 s, because it is easy to misread:** it measures
+MinHash construction only, with no Tika and no I/O. It is pure CPU work, so
+`--workers` does *not* speed it up — Python's GIL serialises it, and threads
+are the right tool only for the extraction phase, which is where the waiting
+actually happens. Splitting that CPU work across processes would help and is
+not yet implemented; it is tracked as future work. On a real 100k-document
+corpus the extraction phase dominates this number anyway, and extraction is
+the part that parallelises.
 
 Reproduce any of these: `benchmarks/` contains the three scripts that
 produced them, needing no Tika and no input files.
