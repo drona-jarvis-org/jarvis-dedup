@@ -8,6 +8,47 @@ While the major version is 0, the public API may change between minor
 versions. Anything that changes a *fingerprint* is called out explicitly,
 because it means existing stores must be rebuilt.
 
+## [Unreleased]
+
+### Added
+- **A public Python API.** The package exported only `__version__` before;
+  it shipped `py.typed` and sat on PyPI with no way to use it from code.
+  - `compare_files`, `compare_bytes`, `compare_texts` — one-shot, and
+    persist **nothing**: no store, no key on disk, an ephemeral HMAC key
+    per call. A test asserts no file is created.
+  - `Deduper` — an indexed corpus with `add_folder`, `add_file`,
+    `add_source`, `find_similar` and `groups`. Reads and writes the same
+    store the CLI does.
+- **Sources.** `--input` now accepts a URI. `smb://`, `sftp://`, `s3://`,
+  `gs://`, `az://` and more via fsspec; `onedrive://` and `sharepoint://`
+  via Microsoft Graph. Each is an optional extra; the core installs none
+  of them. A mounted share still needs nothing at all.
+  - On SharePoint and OneDrive, byte-identical files are detected from
+    Graph's own content hashes **without being downloaded**.
+  - Third parties can register sources through the `jarvis_dedup.sources`
+    entry-point group.
+- `jarvis-dedup compare a.pdf b.docx` — two files, one verdict, nothing
+  stored. Exit status is the answer, so it works in a shell condition.
+- `--open` opens the HTML report when a run finishes.
+- `TikaExtractor.extract_bytes()`, `fingerprint.stream_hash()` and
+  `bytes_hash()` — extraction and hashing no longer require a filesystem
+  path, which is what makes every remote source possible.
+- `docs/python-api.md`.
+
+### Fixed
+- `s3://`, `gs://` and `abfs://` were not recognised as URIs, because
+  `"s3".isalpha()` is False. Every S3, GCS and Azure target would have
+  been treated as a local path.
+- A multipart S3 ETag is a digest of digests, not of the content. It is no
+  longer accepted as a content hash; doing so would have declared
+  unrelated objects byte-identical.
+- A remote `--input` was logged as a mangled local path, because `Config`
+  resolves a relative input against `root` — turning `smb://host/share`
+  into `<root>/smb:/host/share` in the log line.
+- `--with-text` and `purge-text` help text no longer hardcodes
+  `db/extracted_text.json`, which stopped being the only location when the
+  text store became pluggable in 0.3.0.
+
 ## [0.3.1] - 2026-12-26
 
 ### Fixed

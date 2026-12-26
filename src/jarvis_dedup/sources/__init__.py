@@ -39,7 +39,17 @@ __all__ = [
     "register_source",
 ]
 
-_REGISTRY: dict[str, Callable[..., Source]] = {}
+def _graph_source(uri: str, **options: Any) -> Source:
+    """Lazy: importing msal at module load would make it a hard dependency."""
+    from .graph import GraphSource
+
+    return GraphSource(uri, **options)
+
+
+_REGISTRY: dict[str, Callable[..., Source]] = {
+    "onedrive": _graph_source,
+    "sharepoint": _graph_source,
+}
 _ENTRY_POINTS_LOADED = False
 
 

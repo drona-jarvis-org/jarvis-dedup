@@ -221,6 +221,7 @@ jarvis-dedup run           # scan, then report
 | `config` | no | print effective settings and where each value came from |
 | `formats` | no | list readable formats (`--live` asks your running server) |
 | `stats` | no | summarise the store: counts, OCR usage, store size |
+| `compare` | yes | compare two files directly; stores nothing, exit status is the verdict |
 | `purge-text` | no | delete the opt-in extracted-text store |
 
 The split between `scan` and `report` is the useful part. Extraction is the
@@ -325,6 +326,48 @@ logs/run_*.log            names, hashes and scores; never text
 **Back up `db/.secret_key`.** Fingerprints are keyed with it. Lose it and
 every stored hash becomes meaningless — you would have to re-extract the
 whole corpus to compare anything again.
+
+### Use it from code
+
+```python
+from jarvis_dedup import compare_files, Deduper
+
+# Two files. Creates no database, writes no key, leaves no trace.
+compare_files("contract.pdf", "contract.docx").tier      # 'same-content'
+
+# A corpus you can query.
+with Deduper(store="sqlite:///fp.db") as dd:
+    dd.add_folder("/mnt/share/legal")
+    for hit in dd.find_similar("incoming.pdf"):
+        print(hit.tier, hit.similarity, hit.path)
+```
+
+Or without leaving the shell — exit status is the answer, so it composes:
+
+```bash
+jarvis-dedup compare a.pdf b.docx && echo "duplicate"
+```
+
+Documents need not be on a local disk:
+
+```bash
+jarvis-dedup run --input smb://fileserver/legal
+jarvis-dedup run --input "sharepoint://contoso.sharepoint.com/sites/Legal"
+```
+
+| target | needs |
+|---|---|
+| a mounted SMB/NFS share | nothing — it is just a path |
+| `smb://` `sftp://` | `pip install "jarvis-dedup[remote]"` |
+| `s3://` `az://` `gs://` | `pip install "jarvis-dedup[s3]"` / `[azure]` / `[gcs]` |
+| `onedrive://` `sharepoint://` | `pip install "jarvis-dedup[sharepoint]"` |
+
+On SharePoint and OneDrive, byte-identical duplicates are found from Graph's
+own content hashes **without downloading anything** — on a large tenant that
+is most of the duplicates for none of the egress. Authentication is
+device-code; no credential is stored by this project.
+
+Full reference: [docs/python-api.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/python-api.md).
 
 ### The HTML report
 

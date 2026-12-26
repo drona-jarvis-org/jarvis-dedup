@@ -409,10 +409,24 @@ class Deduper:
         from .pipeline import file_id_for  # noqa: F401  (kept symmetrical)
 
         indexed = 0
+        seen_hashes: dict[str, str] = {}
         for item in source.list():
             existing = self._store.get(item.key)
             if existing and item.version and existing.get("version") == item.version:
+                seen_hashes.setdefault(item.content_hash, item.key)
                 continue  # unchanged since last run
+
+            # A source that already knows a content hash lets byte-identical
+            # duplicates be found without transferring anything. On a large
+            # tenant this is most of the duplicates for none of the egress.
+            if item.content_hash:
+                twin = seen_hashes.get(item.content_hash)
+                if twin is not None:
+                    self._store.upsert(self._mirror_of(twin, item))
+                    indexed += 1
+                    continue
+                seen_hashes[item.content_hash] = item.key
+
             data = source.read(item)
             got = self.extractor.extract_bytes(data, item.name)
             prepared = _prepare(
@@ -443,6 +457,26 @@ class Deduper:
             file_id, path.name, str(path), path.stat().st_size, prepared, got,
         ))
         return file_id
+
+    def _mirror_of(self, twin_key: str, item) -> dict:
+        """Record an item proved byte-identical to one already indexed.
+
+        The source vouched for the content hash, so the fingerprint is the
+        twin's by definition. `source_hash` records *why* this was never
+        downloaded, so a later reader can tell this row from one that was
+        actually extracted.
+        """
+        twin = dict(self._store.get(twin_key) or {})
+        twin.update({
+            "file_id": item.key,
+            "file_name": item.name,
+            "path": item.extra.get("uri", item.key),
+            "size": item.size,
+            "version": item.version,
+            "source_hash": item.content_hash,
+            "extracted": False,
+        })
+        return twin
 
     def _record(self, file_id, name, location, size, prepared, extraction,
                 version: str = "") -> dict:

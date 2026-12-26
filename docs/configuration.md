@@ -223,3 +223,36 @@ jarvis-dedup run --approx
 ```bash
 jarvis-dedup config
 ```
+
+
+## Sources
+
+`--input` accepts a URI as well as a path. A bare path, or a mounted share,
+uses the local walk; anything with a scheme is resolved through the source
+registry.
+
+| scheme | backend | extra |
+|---|---|---|
+| *(a path)* | local walk — includes any mounted SMB/NFS share | — |
+| `file://` `smb://` `sftp://` `ftp://` | fsspec | `[remote]` |
+| `s3://` `gs://` `az://` `abfs://` | fsspec | `[s3]`, `[gcs]`, `[azure]` |
+| `onedrive://` `sharepoint://` | Microsoft Graph | `[sharepoint]` |
+
+`jarvis-dedup config` lists the schemes actually resolvable in your install.
+
+Credentials are never read from this project's config or environment
+variables. Each backend uses its own ecosystem's mechanism — an AWS profile,
+an SSH agent, a keyring entry, a device-code sign-in. Nothing is persisted
+here.
+
+Two behaviours differ on a remote source, and both are logged rather than
+hidden:
+
+- **Extraction is sequential.** `--workers` applies to the local parallel
+  scan only.
+- **Byte-identical files may not be downloaded at all** where the source
+  reports its own content hash (SharePoint and OneDrive do). Those records
+  carry `extracted: false` and the `source_hash` that justified it.
+
+Register your own with the `jarvis_dedup.sources` entry-point group; see
+[python-api.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/python-api.md).

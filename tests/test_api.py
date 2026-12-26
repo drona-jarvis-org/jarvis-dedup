@@ -290,3 +290,111 @@ def test_comparison_tiers_are_the_documented_four():
     assert {IDENTICAL, SAME_CONTENT, NEAR_DUPLICATE, DISTINCT} == {
         "identical", "same-content", "near-duplicate", "distinct",
     }
+
+
+# ------------------------------------------------- sources + no-download path
+class _CountingSource:
+    """A source that records every read, so skipped downloads are visible."""
+
+    scheme = "fake"
+    BODY = b"a contract clause repeated " * 200
+
+    def __init__(self, items):
+        self._items = items
+        self.downloads: list[str] = []
+
+    def list(self):
+        return iter(self._items)
+
+    def read(self, item):
+        self.downloads.append(item.key)
+        return self.BODY if item.key != "other.txt" else b"something else"
+
+    def open(self, item):  # pragma: no cover - read() is what Deduper uses
+        raise NotImplementedError
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+
+def _graph_like_items():
+    from jarvis_dedup.sources import SourceItem
+
+    same = "quickxor:aaaa"
+    return [
+        SourceItem(key="original.txt", name="original.txt", size=99,
+                   content_hash=same, version="v1"),
+        SourceItem(key="copy.txt", name="copy.txt", size=99,
+                   content_hash=same, version="v1"),
+        SourceItem(key="other.txt", name="other.txt", size=20,
+                   content_hash="quickxor:bbbb", version="v1"),
+    ]
+
+
+def test_a_source_hash_avoids_downloading_the_twin(tmp_path):
+    """The claim that makes tenant-scale scanning affordable.
+
+    When a source vouches that two items have the same content hash, the
+    second must not be transferred. On a large SharePoint tenant this is
+    most of the duplicates for none of the egress - so if it ever silently
+    stops working, the feature is pointless rather than merely slower.
+    """
+    source = _CountingSource(_graph_like_items())
+    with _deduper(tmp_path, StubExtractor({})) as dd:
+        dd.extractor = StubExtractor({
+            "original.txt": BASE, "other.txt": UNRELATED,
+        })
+        indexed = dd.add_source(source)
+
+    assert indexed == 3
+    assert source.downloads == ["original.txt", "other.txt"]
+    assert "copy.txt" not in source.downloads
+
+
+def test_the_untransferred_twin_still_gets_the_right_fingerprint(tmp_path):
+    source = _CountingSource(_graph_like_items())
+    with _deduper(tmp_path, StubExtractor({})) as dd:
+        dd.extractor = StubExtractor({
+            "original.txt": BASE, "other.txt": UNRELATED,
+        })
+        dd.add_source(source)
+        records = {r["file_name"]: r for r in dd._store.ok_records()}
+
+    assert records["copy.txt"]["content_hash"] == records["original.txt"]["content_hash"]
+    assert records["copy.txt"]["minhash"] == records["original.txt"]["minhash"]
+    assert records["other.txt"]["content_hash"] != records["original.txt"]["content_hash"]
+
+
+def test_a_skipped_download_says_so_in_the_record(tmp_path):
+    """A reader must be able to tell an inherited row from an extracted one."""
+    source = _CountingSource(_graph_like_items())
+    with _deduper(tmp_path, StubExtractor({})) as dd:
+        dd.extractor = StubExtractor({"original.txt": BASE, "other.txt": UNRELATED})
+        dd.add_source(source)
+        records = {r["file_name"]: r for r in dd._store.ok_records()}
+
+    assert records["copy.txt"]["extracted"] is False
+    assert records["copy.txt"]["source_hash"] == "quickxor:aaaa"
+    assert records["original.txt"].get("extracted") is not False
+
+
+def test_unchanged_items_are_not_refetched(tmp_path):
+    """The version token is what makes a re-scan cheap."""
+    items = _graph_like_items()
+    with _deduper(tmp_path, StubExtractor({})) as dd:
+        dd.extractor = StubExtractor({"original.txt": BASE, "other.txt": UNRELATED})
+        dd.add_source(_CountingSource(items))
+
+    second = _CountingSource(items)
+    with _deduper(tmp_path, StubExtractor({})) as dd:
+        dd.extractor = StubExtractor({"original.txt": BASE, "other.txt": UNRELATED})
+        indexed = dd.add_source(second)
+
+    assert indexed == 0, "nothing changed, so nothing should be re-indexed"
+    assert second.downloads == [], "an unchanged corpus must transfer nothing"
