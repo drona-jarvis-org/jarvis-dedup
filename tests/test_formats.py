@@ -201,3 +201,29 @@ def test_readme_links_point_at_files_that_exist():
         if not (REPO / target).exists()
     ]
     assert not missing, f"README links to files that do not exist: {missing}"
+
+
+def test_readme_images_are_absolute_and_present():
+    """Screenshots must be absolute URLs backed by files in the repo.
+
+    A relative image src renders on GitHub and silently breaks on PyPI -
+    the same trap that broke all ten README links in 0.3.1. An absolute
+    raw.githubusercontent.com URL that points at a file nobody committed
+    breaks in both places, so check the file too.
+    """
+    import re
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    sources = re.findall(r'<img[^>]+src="([^"]+)"', readme)
+    assert sources, "the README is supposed to show the report"
+
+    relative = [s for s in sources if not s.startswith("https://")]
+    assert not relative, f"relative image src breaks on PyPI: {relative}"
+
+    prefix = ("https://raw.githubusercontent.com/drona-jarvis-org/"
+              "jarvis-dedup/main/")
+    missing = [
+        s for s in sources
+        if s.startswith(prefix) and not (REPO / s[len(prefix):]).is_file()
+    ]
+    assert not missing, f"README points at images not in the repo: {missing}"
