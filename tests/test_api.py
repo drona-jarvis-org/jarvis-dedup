@@ -398,3 +398,42 @@ def test_unchanged_items_are_not_refetched(tmp_path):
 
     assert indexed == 0, "nothing changed, so nothing should be re-indexed"
     assert second.downloads == [], "an unchanged corpus must transfer nothing"
+
+
+def test_a_long_text_query_is_not_mistaken_for_a_path(corpus):
+    """Regression: find_similar(text) raised OSError on Python 3.10-3.13.
+
+    Telling a path from text with `Path(x).is_file()` is unsafe for
+    arbitrary text: past the filesystem's name limit it raises
+    ENAMETOOLONG instead of answering False. Python 3.14 swallows it,
+    which is exactly why this escaped local testing and failed on every
+    CI runner.
+    """
+    tmp_path, docs, stub = corpus
+    enormous = BASE * 20  # far beyond any filesystem's name limit
+
+    with _deduper(tmp_path, stub) as dd:
+        dd.add_folder(docs)
+        dd.find_similar(enormous)          # must not raise
+        assert dd.find_similar(BASE)       # and must still match
+
+
+@pytest.mark.parametrize("text", [
+    "a" * 5000,                    # too long to be a name
+    "line one\nline two",          # newlines never appear in a path
+    "",                            # empty
+])
+def test_text_that_cannot_be_a_path_is_treated_as_text(text):
+    from jarvis_dedup.api import _as_existing_file
+
+    assert _as_existing_file(text) is None
+
+
+def test_a_real_path_is_still_recognised(tmp_path):
+    from jarvis_dedup.api import _as_existing_file
+
+    real = tmp_path / "doc.txt"
+    real.write_text("hello", encoding="utf-8")
+    assert _as_existing_file(str(real)) == real
+    assert _as_existing_file(real) == real
+    assert _as_existing_file(tmp_path / "missing.txt") is None

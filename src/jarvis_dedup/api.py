@@ -277,6 +277,33 @@ def compare_files(
     return _verdict(one(left), one(right), threshold, approx=approx)
 
 
+def _as_existing_file(document: str | Path) -> Path | None:
+    """The path this refers to, or None if it is text rather than a path.
+
+    ``Path(text).is_file()`` is not safe to ask of arbitrary text. On
+    Linux and macOS a string longer than the filesystem's name limit
+    raises ``OSError: File name too long`` rather than answering False, so
+    ``find_similar(a_long_document)`` - a documented call - crashed.
+
+    Python 3.14 happens to swallow that, which is why it passed locally and
+    failed on every CI runner from 3.10 to 3.13. Hence both guards: reject
+    what cannot be a path before asking, and treat the ask itself as
+    fallible.
+    """
+    if isinstance(document, Path):
+        return document if document.is_file() else None
+
+    text = str(document)
+    # Nothing that looks like this is a path a caller meant.
+    if not text or "\n" in text or "\x00" in text or len(text) > 1024:
+        return None
+    try:
+        path = Path(text)
+        return path if path.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
 def _default_extractor(tika_url: str | None) -> TikaExtractor:
     config = Config.from_env()
     if tika_url:
@@ -555,8 +582,8 @@ class Deduper:
             return _prepare(got.text, self.key, self._perms,
                             self.config.params.shingle_size,
                             ocr_used=got.ocr_used, byte_hash=bytes_hash(document))
-        candidate = Path(document)
-        if candidate.exists() and candidate.is_file():
+        candidate = _as_existing_file(document)
+        if candidate is not None:
             got = self.extractor.extract(candidate)
             return _prepare(got.text, self.key, self._perms,
                             self.config.params.shingle_size,
