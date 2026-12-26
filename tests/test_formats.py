@@ -169,3 +169,35 @@ def test_readme_edit_tolerance_table_matches_the_formula():
         assert published == tolerances, (
             f"{label}: README says {published}, formula gives {tolerances}"
         )
+
+
+def test_readme_has_no_relative_links():
+    """README is the PyPI landing page, where a relative link 404s.
+
+    pyproject.toml sets `readme = "README.md"`, so this exact file is
+    rendered at pypi.org/project/jarvis-dedup. A link like
+    `[FORMATS.md](FORMATS.md)` resolves against pypi.org there and dies.
+    v0.3.0 shipped with ten of them, and PyPI does not allow a release to
+    be replaced - the fix had to go out as 0.3.1. Hence this guard.
+    """
+    import re
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    relative = sorted(set(re.findall(r"\]\((?!https?://|#)([^)]+)\)", readme)))
+    assert not relative, (
+        "README.md contains links that will 404 on PyPI; make them absolute "
+        f"(https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/...): {relative}"
+    )
+
+
+def test_readme_links_point_at_files_that_exist():
+    """An absolute link is only an improvement if the target is real."""
+    import re
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    base = "https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/"
+    missing = [
+        target for target in re.findall(rf"\]\({re.escape(base)}([^)#]+)\)", readme)
+        if not (REPO / target).exists()
+    ]
+    assert not missing, f"README links to files that do not exist: {missing}"

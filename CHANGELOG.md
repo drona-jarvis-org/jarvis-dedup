@@ -8,6 +8,23 @@ While the major version is 0, the public API may change between minor
 versions. Anything that changes a *fingerprint* is called out explicitly,
 because it means existing stores must be rebuilt.
 
+## [0.3.1] - 2026-12-26
+
+### Fixed
+- **Every link on the PyPI project page was broken.** `pyproject.toml`
+  renders `README.md` as the project description, so the ten relative links
+  in it (`FORMATS.md`, `docs/configuration.md`, `LICENSE`, …) resolved
+  against pypi.org and 404'd. They are now absolute GitHub URLs. Two tests
+  guard it: one rejects any relative link in the README, the other checks
+  every absolute one points at a file that exists.
+
+  PyPI does not allow a release to be replaced, which is why this is 0.3.1
+  rather than a corrected 0.3.0.
+
+### Changed
+- README leads with `pip install jarvis-dedup`, and carries a PyPI version
+  badge.
+
 ## [0.3.0] - 2026-12-20
 
 Throughput and robustness. Nothing here changes a fingerprint, so **existing

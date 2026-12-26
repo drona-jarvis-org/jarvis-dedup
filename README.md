@@ -1,8 +1,9 @@
 # jarvis-dedup
 
+[![PyPI](https://img.shields.io/pypi/v/jarvis-dedup)](https://pypi.org/project/jarvis-dedup/)
 [![CI](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml/badge.svg)](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-blue)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/LICENSE)
 [![Coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](#development)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-blue)](https://mypy-lang.org/)
 
@@ -98,7 +99,7 @@ images silently yield empty text rather than failing, which is the most
 common setup mistake; `jarvis-dedup doctor` checks for exactly that.
 
 Full detail, including per-format handling and normalisation:
-**[FORMATS.md](FORMATS.md)**.
+**[FORMATS.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/FORMATS.md)**.
 
 ## What makes it different
 
@@ -108,7 +109,7 @@ Full detail, including per-format handling and normalisation:
   confirm a guessed document by hashing it themselves.
 - **Deterministic.** Same input, same output, on any machine — no `hash()`,
   no unsorted iteration reaching an output, seeded permutations.
-- **Honest about its limits.** [docs/determinism.md](docs/determinism.md)
+- **Honest about its limits.** [docs/determinism.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/determinism.md)
   documents exactly where OCR makes results unreproducible, with measured
   error rates rather than reassurance.
 - **Works at scale.** 100,000 documents: shortlisting and scoring measured at
@@ -118,16 +119,25 @@ Full detail, including per-format handling and normalisation:
 
 ## Install
 
-Three commands, start to finish:
+```bash
+pip install jarvis-dedup
+```
+
+Text extraction needs an Apache Tika server. The quickest way to get one
+with OCR already in it:
+
+```bash
+curl -O https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docker-compose.yml
+docker compose up -d
+jarvis-dedup doctor         # confirms the server, OCR and paths
+```
+
+Or from a checkout, if you want the samples and benchmarks too:
 
 ```bash
 git clone https://github.com/drona-jarvis-org/jarvis-dedup.git && cd jarvis-dedup
 pip install -e .
-docker compose up -d        # Apache Tika + Tesseract OCR
-```
-
-```bash
-jarvis-dedup doctor         # confirms the server, OCR and paths
+docker compose up -d
 ```
 
 ### About that Tika server
@@ -204,7 +214,7 @@ opted into storing it.
 
 ## How it works
 
-Seven stages. [docs/how-it-works.md](docs/how-it-works.md) walks through each
+Seven stages. [docs/how-it-works.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/how-it-works.md) walks through each
 with worked examples whose numbers were computed by running the code.
 
 ```
@@ -288,7 +298,7 @@ Two optional hooks let a backend answer bulk questions itself — grouping by a
 hash column, and shortlisting candidates from a persisted band index. The
 SQLite backend does both, which removes the in-memory shortlist index
 (measured ~9 KB per document, 0.9 GB at 100,000). Full contract in
-[docs/storage.md](docs/storage.md).
+[docs/storage.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/storage.md).
 
 **Both stores are pluggable, separately.** The opt-in extracted-text store
 (`--with-text`) has its own DSN and its own registry, because a backend
@@ -338,7 +348,7 @@ In production, supply the key from a secrets manager so it never touches disk:
 export JARVIS_DEDUP_KEY="$(vault read -field=key secret/jarvis-dedup)"
 ```
 
-All settings: [docs/configuration.md](docs/configuration.md).
+All settings: [docs/configuration.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/configuration.md).
 
 ### Choosing a threshold
 
@@ -379,7 +389,7 @@ corpus. The formula above tells you the edit tolerance exactly; it does not
 tell you how often two genuinely unrelated documents cross your threshold on
 *your* data. Treat the table as a starting point, not a guarantee, and check
 the per-pair scores in the HTML report. This is tracked as an open spike
-([docs/design-and-spike.md](docs/design-and-spike.md), S2).
+([docs/design-and-spike.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/design-and-spike.md), S2).
 
 ## Privacy model
 
@@ -400,7 +410,7 @@ key could test guessed five-word phrases. Protect the key accordingly.
 for the report's text view, warns at runtime, marks the report with a red
 banner, and is removable with `purge-text`. Off by default.
 
-Full model and hardening checklist: [SECURITY.md](SECURITY.md).
+Full model and hardening checklist: [SECURITY.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/SECURITY.md).
 
 ---
 
@@ -469,12 +479,12 @@ produced them, needing no Tika and no input files.
 
 | | |
 |---|---|
-| [how-it-works.md](docs/how-it-works.md) | every stage with worked, computed examples — **start here** |
-| [design-and-spike.md](docs/design-and-spike.md) | the five jobs, stage architecture, every formula derived, storage economics, per-format cleaning strategies, and a 12-item spike plan |
-| [configuration.md](docs/configuration.md) | every setting, variable and flag |
-| [storage.md](docs/storage.md) | backend contract and how to write one |
-| [determinism.md](docs/determinism.md) | what is guaranteed, what is not, measured error rates |
-| [architecture.md](docs/architecture.md) | pipeline diagram and module map |
+| [how-it-works.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/how-it-works.md) | every stage with worked, computed examples — **start here** |
+| [design-and-spike.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/design-and-spike.md) | the five jobs, stage architecture, every formula derived, storage economics, per-format cleaning strategies, and a 12-item spike plan |
+| [configuration.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/configuration.md) | every setting, variable and flag |
+| [storage.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/storage.md) | backend contract and how to write one |
+| [determinism.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/determinism.md) | what is guaranteed, what is not, measured error rates |
+| [architecture.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/architecture.md) | pipeline diagram and module map |
 
 ## Known limits
 
@@ -493,7 +503,7 @@ Stated up front rather than discovered later:
   shows each group's weakest link.
 - **0.95 and a 5-word window are literature defaults**, not measurements on
   your data. Measuring them is the highest-value open item in
-  [design-and-spike.md](docs/design-and-spike.md).
+  [design-and-spike.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/design-and-spike.md).
 
 ## Development
 
@@ -506,10 +516,10 @@ Stated up front rather than discovered later:
 The suite stubs the Tika server, so every stage after extraction runs its real
 code path with no external service.
 
-Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md), which covers
+Contributions welcome — see [CONTRIBUTING.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/CONTRIBUTING.md), which covers
 the one rule that matters most (document text must never reach disk) and what
 to do when a change alters fingerprints.
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/LICENSE).
