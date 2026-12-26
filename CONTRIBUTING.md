@@ -41,7 +41,7 @@ git clone https://github.com/drona-jarvis-org/jarvis-dedup.git
 cd jarvis-dedup
 python3 -m venv .venv
 ./.venv/bin/pip install -e ".[dev]"
-./.venv/bin/python -m pytest          # 128 tests, no Tika needed
+./.venv/bin/python -m pytest          # the whole suite, no Tika needed
 ```
 
 The test suite uses a stub in place of the Tika server, so everything after
@@ -58,6 +58,7 @@ need a running Tika server to exercise extraction itself:
 ```bash
 ./.venv/bin/python -m pytest          # must pass
 ./.venv/bin/ruff check .              # must be clean
+./.venv/bin/mypy                      # must be clean
 ./scripts/check-secrets.sh --all      # must find nothing
 ```
 

@@ -7,7 +7,7 @@ flowchart TD
     D -- "unchanged" --> CACHE["reuse stored fingerprint"]
     D -- "new / changed" --> T
 
-    subgraph TIKA["2 · EXTRACT — Apache Tika Server (only text source)"]
+    subgraph TIKA["2 · EXTRACT — Apache Tika Server (only text source)<br/>⇉ parallel: --workers threads · retry w/ jittered backoff"]
         T["PUT /rmeta/text"]
         T --> TP["AutoDetectParser<br/>PDFBox · POI · Html"]
         T --> TO["TesseractOCRParser<br/>images + scanned PDFs"]
@@ -31,7 +31,7 @@ flowchart TD
     MH --> DB
     CACHE --> ENG
 
-    DB[("5 · db/fingerprints.json<br/>file_name · file_sha256 · content_hash<br/>minhash[128] · token_count · ocr_used<br/><b>no text, ever</b>")]
+    DB[("5 · FINGERPRINT STORE — pluggable DSN<br/>json (default) · sqlite · your own backend<br/>file_name · file_sha256 · content_hash<br/>minhash[128] · token_count · ocr_used<br/><b>no text, ever</b><br/><i>written serially in discovery order,<br/>so --workers cannot change the result</i>")]
 
     DB --> ENG
 
@@ -51,9 +51,13 @@ flowchart TD
     T1 --> R
     UF --> R
 
-    R["7 · REPORT<br/>reports/latest.json · logs/run_*.log<br/>names + hashes + similarity only"]
+    R["7 · REPORT<br/>reports/latest.json · latest.html · logs/run_*.log<br/>names + hashes + similarity only"]
+
+    TXT[("OPTIONAL · TEXT STORE — separate DSN<br/>json · sqlite · your own backend<br/><b>holds readable text — off by default</b><br/>--with-text · purge-text")]
+    N -. "only with --with-text" .-> TXT
+    TXT -. "evidence in the HTML report" .-> R
 
     classDef secret fill:#fde8e8,stroke:#c53030,color:#742a2a
     classDef safe fill:#e6f4ea,stroke:#2f855a,color:#22543d
-    class F,T,TP,TO,N secret
+    class F,T,TP,TO,N,TXT secret
     class CH,SH,MH,DB,T0,T1,LSH,BF,VER,UF,R safe

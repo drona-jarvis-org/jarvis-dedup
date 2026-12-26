@@ -509,7 +509,7 @@ Stated up front rather than discovered later:
 
 ```bash
 ./.venv/bin/pip install -e ".[dev]"
-./.venv/bin/python -m pytest      # 128 tests, no Tika required
+./.venv/bin/python -m pytest      # the whole suite, no Tika required
 ./.venv/bin/ruff check .
 ```
 

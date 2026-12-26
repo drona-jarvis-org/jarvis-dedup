@@ -22,6 +22,12 @@
  │            └─ images / scans → TesseractOCRParser                         │
  │     headers: X-Tika-OCRLanguage · X-Tika-PDFocrStrategy · …               │
  │     returns: text + Content-Type + Parsed-By + ocr_used                   │
+ │                                                                           │
+ │     ⇉ RUNS IN PARALLEL (--workers, default 2×CPU capped at 16).           │
+ │       Almost all of this stage is spent waiting on HTTP, so threads       │
+ │       convert near-directly into wall-clock savings. Each thread gets     │
+ │       its own session; requests are retried with backoff + full jitter    │
+ │       on a dropped connection, timeout or 408/429/5xx.                    │
  └───────────────────────────────────┬───────────────────────────────────────┘
                                      │ raw text (in memory only)
                                      ▼
@@ -43,10 +49,15 @@
                                      │ irreversible fingerprints only
                                      ▼
  ┌───────────────────────────────────────────────────────────────────────────┐
- │  5. STORE               store.FingerprintStore  →  db/fingerprints.json   │
+ │  5. STORE               store.FingerprintStore  →  <DSN>                 │
  │     { file_name, path, size, file_sha256, content_hash, minhash[128],     │
  │       shingle_hashes[], token_count, content_type, ocr_used, status }     │
  │     atomic write · sorted keys · HMAC key in db/.secret_key (0600)        │
+ │                                                                           │
+ │     Pluggable: json (default) · sqlite (indexed) · any registered         │
+ │     backend. Written SEQUENTIALLY, in discovery order, whatever order     │
+ │     the workers in stage 2 finished in — which is what makes the result   │
+ │     independent of --workers.                                             │
  └───────────────────────────────────┬───────────────────────────────────────┘
                                      │ records
                                      ▼
