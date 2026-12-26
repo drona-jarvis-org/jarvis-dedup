@@ -83,8 +83,8 @@ in tiers of confidence rather than one number:
 
 | tier | meaning | examples |
 |---|---|---|
-| **Verified** | exercised end-to-end; a test fails if it breaks | `.txt` `.pdf` `.docx` `.xlsx` `.pptx` `.png` `.jpg` |
-| **Supported** | Tika ships a parser, in common use, not pinned by a test here | `.doc` `.xls` `.ppt` `.odt` `.rtf` `.html` `.csv` `.eml` `.msg` `.epub` `.zip` |
+| **Verified** | exercised by the test suite; CI fails if it breaks | `.txt` `.pdf` `.docx` `.pptx` `.png` `.jpg` |
+| **Supported** | Tika ships a parser, in common use, not pinned by CI | `.xlsx` `.doc` `.xls` `.ppt` `.odt` `.rtf` `.html` `.csv` `.eml` `.msg` `.epub` `.zip` |
 | **Declared** | everything else Tika advertises | ask your own server |
 
 ```bash

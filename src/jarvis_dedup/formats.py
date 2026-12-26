@@ -8,9 +8,11 @@ checked the result" are very different statements.
 So formats are reported in three tiers, and the distinction is kept
 everywhere it appears - here, in the CLI, in FORMATS.md and in the README:
 
-    VERIFIED   run end-to-end through this project's own corpus or test
-               suite, with the extracted text inspected. If something here
-               stops working, a test fails.
+    VERIFIED   exercised by this repository's own test suite. If something
+               here stops working, CI fails. Deliberately *not* "the
+               maintainer tried it once on their own documents": a tier
+               anyone can re-verify from a clean checkout is worth
+               something, one resting on a private corpus is not.
     SUPPORTED  Tika ships a parser and the format is in common use. Expected
                to work; not pinned by a test in this repository.
     DECLARED   everything else Tika advertises. `jarvis-dedup formats --live`
@@ -40,8 +42,6 @@ VERIFIED: tuple[Format, ...] = (
     Format((".txt",), "text/plain", "any encoding Tika detects"),
     Format((".pdf",), "application/pdf", "text layer, or OCR when there is none"),
     Format((".docx",), "application/vnd.openxmlformats-...wordprocessingml.document"),
-    Format((".xlsx",), "application/vnd.openxmlformats-...spreadsheetml.sheet",
-           "cell values, every sheet"),
     Format((".pptx",), "application/vnd.openxmlformats-...presentationml.presentation",
            "slide text; duplicated title metadata is removed"),
     Format((".png",), "image/png", "scanned text, read by OCR"),
@@ -50,6 +50,8 @@ VERIFIED: tuple[Format, ...] = (
 
 #: Tika ships a parser and the format is common. Not pinned by a test here.
 SUPPORTED: tuple[Format, ...] = (
+    Format((".xlsx",), "application/vnd.openxmlformats-...spreadsheetml.sheet",
+           "cell values, every sheet; checked by hand, not pinned by CI"),
     Format((".doc",), "application/msword", "legacy Word"),
     Format((".xls",), "application/vnd.ms-excel", "legacy Excel"),
     Format((".ppt",), "application/vnd.ms-powerpoint", "legacy PowerPoint"),
@@ -106,14 +108,14 @@ def render(live: dict | None = None) -> str:
     # entry in either, so the two read as one list.
     width = max(len(" ".join(f.extensions)) for f in (*VERIFIED, *SUPPORTED)) + 2
 
-    out.append("VERIFIED - exercised end-to-end; a test fails if these break")
+    out.append("VERIFIED - exercised by the test suite; CI fails if these break")
     for fmt in VERIFIED:
         exts = " ".join(fmt.extensions)
         ocr = "  [OCR]" if any(is_ocr_extension(e) for e in fmt.extensions) else ""
         out.append(f"    {exts:<{width}}{fmt.note}{ocr}".rstrip())
 
     out.append("")
-    out.append("SUPPORTED - Tika ships a parser; not pinned by a test here")
+    out.append("SUPPORTED - Tika ships a parser; not pinned by CI")
     for fmt in SUPPORTED:
         out.append(f"    {' '.join(fmt.extensions):<{width}}{fmt.note}".rstrip())
 

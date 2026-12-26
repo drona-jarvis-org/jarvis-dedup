@@ -44,21 +44,26 @@ can read, regardless of format.
 
 ## Tier 1 — Verified
 
-Exercised end-to-end through this project's own corpus and test suite, with
-the extracted text inspected. **If one of these breaks, a test fails.**
+Exercised by this repository's own test suite. **If one of these breaks, CI
+fails** — and you can re-verify that from a clean checkout.
 
 | extension | notes |
 |---|---|
 | `.txt` | any encoding Tika detects |
 | `.pdf` | text layer where there is one; OCR where there is not |
 | `.docx` | Word |
-| `.xlsx` | cell values, every sheet |
 | `.pptx` | slide text; duplicated title metadata is removed (see below) |
 | `.png` | **OCR** |
 | `.jpg` `.jpeg` | **OCR** |
 
-A test (`tests/test_formats.py`) asserts that nothing can be listed here
-without something in `tests/`, `scripts/` or `input/` actually using it.
+A test (`tests/test_formats.py`) refuses to let an extension sit in this tier
+unless something in `tests/` or `scripts/` exercises it.
+
+That test deliberately ignores `input/`. It is gitignored, so it holds
+whatever documents you happen to have locally — counting it would make the
+tier pass on your machine and mean nothing to anyone else. An earlier version
+did exactly that, and CI caught `.xlsx` sitting here on the strength of one
+private corpus. It is now in Tier 2, which is the truthful place for it.
 
 ## Tier 2 — Supported
 
@@ -67,6 +72,7 @@ pinned by a test in this repository.
 
 | extension | notes |
 |---|---|
+| `.xlsx` | Excel — cell values, every sheet. Checked by hand on a real corpus; not pinned by CI |
 | `.doc` `.xls` `.ppt` | legacy Microsoft Office |
 | `.odt` `.ods` `.odp` | OpenDocument |
 | `.rtf` | |

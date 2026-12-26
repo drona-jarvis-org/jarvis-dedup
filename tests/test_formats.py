@@ -25,21 +25,25 @@ def test_verified_and_supported_do_not_overlap():
 
 
 def test_every_verified_extension_is_actually_exercised():
-    """VERIFIED is a claim that a test covers it. Hold it to that.
+    """VERIFIED claims CI covers it. Hold it to that, from a clean checkout.
 
-    The project's own corpus and test fixtures are the evidence. If an
-    extension is added to VERIFIED without anything using it, this fails.
+    `input/` is deliberately NOT consulted. It is gitignored, so it holds
+    whatever documents the person running this happens to have - which
+    means a test that counts it passes locally and proves nothing to
+    anyone else. An earlier version did exactly that, and CI caught
+    `.xlsx` sitting in VERIFIED on the strength of one private corpus.
     """
     haystack = " ".join(
-        p.read_text(encoding="utf-8", errors="ignore")
-        for p in (*(REPO / "tests").glob("*.py"), *(REPO / "scripts").glob("*.py"))
+        path.read_text(encoding="utf-8", errors="ignore")
+        for path in (*(REPO / "tests").glob("*.py"),
+                     *(REPO / "scripts").glob("*.py"))
     )
-    corpus = {p.suffix.lower() for p in (REPO / "input").glob("*") if p.is_file()}
-
     for extension in formats.verified_extensions():
-        assert extension in haystack or extension in corpus, (
-            f"{extension} is listed as VERIFIED but nothing in tests/, "
-            f"scripts/ or input/ exercises it"
+        bare = extension.lstrip(".")
+        assert extension in haystack or bare in haystack, (
+            f"{extension} is listed as VERIFIED but nothing in tests/ or "
+            f"scripts/ exercises it. Either add coverage, or move it to "
+            f"SUPPORTED - VERIFIED has to mean CI proves it."
         )
 
 
