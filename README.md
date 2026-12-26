@@ -4,7 +4,7 @@
 [![CI](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml/badge.svg)](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.13-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/LICENSE)
-[![Coverage](https://img.shields.io/badge/coverage-91%25-brightgreen)](#development)
+[![Coverage](https://img.shields.io/badge/coverage-88%25-brightgreen)](#development)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-blue)](https://mypy-lang.org/)
 
 **Find duplicate and near-duplicate documents — including scanned images —
@@ -35,6 +35,35 @@ T2  NEAR DUPLICATES  >= 95%  (3 groups)
         min-similarity 95.65%
 ```
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-overview.jpg" alt="jarvis-dedup HTML report: summary tiles and sortable file table" width="100%">
+</p>
+
+<p align="center"><sub>Every run writes a self-contained HTML report. No CDN, no build step, no server.</sub></p>
+
+---
+
+## Where this earns its keep
+
+Duplicate unstructured data is rarely a tidiness problem. It is a cost,
+risk and accuracy problem:
+
+| | the problem | what dedup changes |
+|---|---|---|
+| **Cloud migration** | you pay to move, store, and then back up the same file dozens of times | shrink the corpus before it becomes a recurring bill |
+| **Data security posture** | every copy of a document is classified again, burning scan budget on content you have already seen | classify once, apply the verdict to the whole cluster |
+| **eDiscovery and legal review** | review is billed per document, and near-identical drafts are reviewed again and again | collapsing near-duplicates collapses the bill |
+| **Right to erasure / DSARs** | you must find *every* copy, including the lightly edited one | exact hashing misses those; near-duplicate detection does not |
+| **RAG pipelines** | duplicate chunks crowd the retrieval window and inflate the vector bill | deduplicate before you embed |
+| **Records retention / ROT** | "redundant, obsolete, trivial" cleanup stalls without evidence | the report *is* the evidence, and it names no content |
+
+The common thread: the places with the most duplicate data — legal, health,
+financial, government — are the places least able to hand their documents to
+a tool. **That is the constraint this project is built around.** Text is
+extracted, fingerprinted, and destroyed. What persists is a keyed,
+irreversible hash. Steal the database and you cannot reconstruct a sentence,
+or even confirm a document you already guessed.
+
 ---
 
 ## Why it exists
@@ -64,6 +93,14 @@ scan_of_it.png ─┘   (this one arrives via OCR)
 ```
 
 Four files, zero bytes in common, one group.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-format-blind.jpg" alt="The same invoice as html, pdf, rtf and plain text, all marked content identical at 100%" width="100%">
+</p>
+
+<p align="center"><sub>One invoice stored five ways — <code>.txt</code>, <code>.docx</code>, <code>.pdf</code>,
+<code>.rtf</code>, <code>.html</code>. Zero shared bytes, one content hash. The sixth file differs
+by a single value and lands at 98.86%.</sub></p>
 
 ### What each tier can be tuned with
 
@@ -222,6 +259,7 @@ jarvis-dedup run           # scan, then report
 | `formats` | no | list readable formats (`--live` asks your running server) |
 | `stats` | no | summarise the store: counts, OCR usage, store size |
 | `compare` | yes | compare two files directly; stores nothing, exit status is the verdict |
+| `serve` | **no** | HTTP service taking already-extracted text |
 | `purge-text` | no | delete the opt-in extracted-text store |
 
 The split between `scan` and `report` is the useful part. Extraction is the
@@ -348,6 +386,26 @@ Or without leaving the shell — exit status is the answer, so it composes:
 jarvis-dedup compare a.pdf b.docx && echo "duplicate"
 ```
 
+**Already have the text?** Skip the extractor entirely — Tika is never
+contacted on this path:
+
+```python
+dd.add_text("contract-001", text_your_pipeline_already_extracted)
+dd.check(some_other_text)            # -> [Match, ...]
+```
+
+or over HTTP, for callers that are not Python:
+
+```bash
+jarvis-dedup serve --store sqlite:///fp.db
+curl -s localhost:8808/check -d '{"text": "<extracted text>"}'
+```
+
+`GET /health` `GET /stats` `POST /compare` `POST /check` `POST /index`.
+It binds `127.0.0.1` and has **no authentication** — keep it on loopback or
+put it behind something that does. A test runs every route against an
+extractor that raises if touched, so "no Tika" cannot quietly stop being true.
+
 Documents need not be on a local disk:
 
 ```bash
@@ -376,6 +434,18 @@ listings, a **near misses** table of pairs that scored *below* the threshold —
 the quickest way to tell whether your threshold is right — and a modal per
 file with every hash, every pairwise score, and the extracted text if you
 opted into storing it.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-groups.jpg" alt="Duplicate groups with every pairwise score and the method used for each" width="100%">
+</p>
+
+<p align="center"><sub>Every pair is shown with the method that decided it —
+<code>identical_hash</code> or <code>exact_jaccard</code> — so a verdict can always be
+explained, not just asserted.</sub></p>
+
+**By default the report embeds no document text at all** — only names, hashes
+and scores, so it can be shared with people who should not see the documents.
+Pass <code>--with-text</code> and the report says so in a banner at the top.
 
 ---
 

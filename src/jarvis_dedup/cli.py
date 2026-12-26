@@ -425,6 +425,20 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 0 if result.is_duplicate else 1
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    """Run the text-in HTTP service. Never contacts Tika."""
+    from .api import Deduper
+    from .service import serve
+
+    config = build_config(args)
+    setup_logging(config.log_dir,
+                  datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+                  args.verbose)
+    deduper = Deduper(config=config)
+    serve(deduper, host=args.host, port=args.port)
+    return 0
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
     config = build_config(args)
     store, _ = open_store(config, rebuild=False)
@@ -595,6 +609,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_compare.add_argument("right", help="second file")
     common(p_compare, extraction=True)
     p_compare.set_defaults(func=cmd_compare)
+
+    p_serve = sub.add_parser(
+        "serve",
+        help="HTTP service that takes already-extracted text (no Tika)",
+        description=(
+            "Run a small JSON service for callers that already have the "
+            "document text and want only the duplicate check. Tika is "
+            "never contacted. Routes: GET /health, GET /stats, "
+            "POST /compare, POST /check, POST /index. There is NO "
+            "authentication, so it binds 127.0.0.1 unless told otherwise."
+        ),
+    )
+    p_serve.add_argument("--host", default="127.0.0.1",
+                         help="bind address (default 127.0.0.1; see --help)")
+    p_serve.add_argument("--port", type=int, default=8808,
+                         help="port (default 8808)")
+    common(p_serve, extraction=False)
+    p_serve.set_defaults(func=cmd_serve)
 
     p_stats = sub.add_parser("stats", help="summarise the store")
     common(p_stats, extraction=False)

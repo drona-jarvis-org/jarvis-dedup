@@ -8,7 +8,23 @@ While the major version is 0, the public API may change between minor
 versions. Anything that changes a *fingerprint* is called out explicitly,
 because it means existing stores must be rebuilt.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-27
+
+### Added — text-in service
+
+- `jarvis-dedup serve` — a JSON service for callers that **already have the
+  document text**. `GET /health`, `GET /stats`, `POST /compare`,
+  `POST /check`, `POST /index`. Tika is never contacted; a test runs every
+  route against an extractor that raises if touched.
+- `Deduper.add_text()` and `Deduper.check()` — the same thing in-process.
+  A fingerprint derived from text is identical to one the library derives
+  from that text itself, so corpora built through the service, the CLI and
+  the API mix freely.
+- The extractor is now built lazily, so a text-only caller never constructs
+  one at all.
+- Stdlib only — no web framework is added to the dependency set. Binds
+  `127.0.0.1`, has no authentication, caps request bodies, and never logs a
+  request body.
 
 ### Added
 - **A public Python API.** The package exported only `__version__` before;

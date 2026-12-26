@@ -371,7 +371,9 @@ class Deduper:
         )
 
         self._with_text = with_text
-        self.extractor = extractor or TikaExtractor(self.config.tika)
+        # Lazy: a caller that only ever supplies text must never need Tika,
+        # and "never built one" is a stronger guarantee than "never used it".
+        self._extractor = extractor
         self.key = load_or_create_key(self.config.key_path)
         bands, rows = select_bands(
             self.config.near_threshold, self.config.params.num_perm
@@ -384,6 +386,72 @@ class Deduper:
         self._perms = Permutations.build(
             self.config.params.num_perm, self.config.params.minhash_seed
         )
+
+    @property
+    def extractor(self) -> TikaExtractor:
+        """Built on first use. Text-only callers never trigger this."""
+        if self._extractor is None:
+            self._extractor = TikaExtractor(self.config.tika)
+        return self._extractor
+
+    @extractor.setter
+    def extractor(self, value) -> None:
+        self._extractor = value
+
+    # -- text in, no extractor ---------------------------------------------
+    def add_text(
+        self,
+        key: str,
+        text: str,
+        *,
+        name: str | None = None,
+        size: int | None = None,
+    ) -> str:
+        """Index text you have already extracted. Tika is never contacted.
+
+        For callers whose pipeline already produced the text - a DSPM scan,
+        an OCR step, a content service. The fingerprint is identical to the
+        one this library would derive from the same text itself, so a corpus
+        can mix both routes freely.
+
+            dd.add_text("doc-4471", extracted_text, name="invoice.pdf")
+        """
+        prepared = _prepare(text, self.key, self._perms,
+                            self.config.params.shingle_size)
+        record = self._record(
+            key, name or key, name or key,
+            len(text) if size is None else size,
+            prepared, Extraction(text="", content_type="text/plain"),
+        )
+        record["file_sha256"] = ""   # no bytes were seen; do not imply one
+        record["extracted"] = False
+        self._store.upsert(record)
+        return key
+
+    def check(
+        self, text: str, *, threshold: float | None = None, limit: int | None = None
+    ) -> list[Match]:
+        """Match already-extracted text against the corpus. No Tika.
+
+        The read-only twin of :meth:`add_text`, and the call a service
+        front-end wants: text in, verdicts out, nothing indexed and nothing
+        written.
+        """
+        threshold = self.config.near_threshold if threshold is None else threshold
+        probe = _prepare(text, self.key, self._perms,
+                         self.config.params.shingle_size)
+        matches: list[Match] = []
+        for record in self._store.ok_records():
+            tier, score = self._score_against(probe, record, threshold)
+            if tier != DISTINCT:
+                matches.append(Match(
+                    file_id=record.get("file_id", ""),
+                    path=record.get("path", record.get("file_name", "")),
+                    tier=tier, similarity=score,
+                ))
+        order = {IDENTICAL: 0, SAME_CONTENT: 1, NEAR_DUPLICATE: 2}
+        matches.sort(key=lambda m: (order.get(m.tier, 3), -m.similarity, m.path))
+        return matches[:limit] if limit else matches
 
     # -- indexing ---------------------------------------------------------
     def add_folder(

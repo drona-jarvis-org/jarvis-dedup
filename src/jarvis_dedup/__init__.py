@@ -8,7 +8,7 @@ stored. See docs/how-it-works.md.
 """
 
 #: Single source of truth for the version. pyproject.toml reads it from here.
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 from .api import (  # noqa: E402  - after __version__ on purpose
     Comparison,

@@ -106,6 +106,67 @@ dd.save()                              # flush without closing
 
 ---
 
+## The text-in service
+
+When your pipeline has **already extracted the text** — a DSPM scan, an OCR
+step, a content service — running Tika again to re-derive it is waste. This
+path skips the extractor entirely.
+
+```bash
+jarvis-dedup serve --store sqlite:///fp.db
+```
+
+```
+GET  /health     is it up, how big is the corpus
+GET  /stats      corpus summary
+POST /compare    {"left": "...", "right": "..."}   -> one verdict
+POST /check      {"text": "..."}                   -> matches in the corpus
+POST /index      {"id": "...", "text": "..."}      -> add to the corpus
+```
+
+```bash
+curl -s localhost:8808/check -d '{"text": "<your extracted text>"}'
+```
+```json
+{
+  "matches": [
+    {"file_id": "contract-001", "path": "contract-001.pdf",
+     "tier": "near-duplicate", "similarity": 0.9822}
+  ],
+  "count": 1
+}
+```
+
+**Tika is never contacted.** A test runs every route against an extractor
+that raises if touched, so this cannot quietly stop being true.
+
+Or call the same thing in-process, with no HTTP at all:
+
+```python
+dd.add_text("contract-001", already_extracted_text)
+dd.check(some_other_text)        # -> [Match, ...]
+```
+
+A corpus built this way is the same corpus: `add_text` derives the identical
+fingerprint the library would derive from that text itself, so documents
+indexed through the service, the CLI and the API all mix freely. A test
+asserts that too.
+
+### Before you expose it
+
+- **It binds `127.0.0.1` by default.** Deliberately.
+- **There is no authentication.** There is no good default for it, and a
+  half-measure would imply a safety that is not there. Put it behind
+  something that authenticates properly, or keep it on loopback. Binding
+  elsewhere logs a warning saying exactly this.
+- **Requests carry document text.** That is the point of the endpoint, but
+  it means the text is in flight and in the process. Request bodies are
+  never logged. The store still holds only fingerprints.
+- Single worker, serialised requests. Right for a sidecar, wrong for a
+  public endpoint — the same conclusion as above.
+
+---
+
 ## Reading from somewhere other than a local disk
 
 ```python
