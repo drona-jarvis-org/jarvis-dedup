@@ -423,9 +423,9 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument(
                 "--with-text",
                 action="store_true",
-                help="ALSO store the extracted text (db/extracted_text.json, mode "
-                     "0600) so the HTML report can show it on click. The "
-                     "fingerprint db itself stays text-free.",
+                help="ALSO store the extracted text, so the HTML report can show "
+                     "it on click. Goes to the text store (--text-store, "
+                     "mode 0600); the fingerprint db itself stays text-free.",
             )
             p.add_argument("--tika-url", help="Tika Server URL (default http://localhost:9998)")
             p.add_argument("--ocr-language", help="Tesseract language(s), e.g. eng or eng+deu")
@@ -463,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.set_defaults(func=cmd_doctor)
 
     p_purge = sub.add_parser(
-        "purge-text", help="delete the stored extracted text (db/extracted_text.json)"
+        "purge-text", help="delete the stored extracted text (wherever --text-store points)"
     )
     common(p_purge, extraction=False)
     p_purge.set_defaults(func=cmd_purge_text)

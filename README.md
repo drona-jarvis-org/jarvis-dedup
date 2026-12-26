@@ -165,19 +165,135 @@ report.
 
 ```bash
 ./.venv/bin/python scripts/make_samples.py    # optional synthetic demo files
-./.venv/bin/jarvis-dedup run
+jarvis-dedup run
 ```
 
-| command | what it does |
+### Pointing it at your files — `--input`
+
+Everything starts with one directory. By default that is `input/` beside the
+project root, which is why the quickstart works with no flags at all:
+
+```bash
+jarvis-dedup run                             # reads ./input/
+jarvis-dedup run --input /mnt/share/legal    # read somewhere else
+jarvis-dedup run --input ~/Downloads/batch-7 # anywhere you can read from
+```
+
+**Nothing is written to `--input`.** The directory is opened read-only: no
+file is moved, renamed, modified or deleted, ever. Results go to `reports/`
+and fingerprints to the store. Deleting duplicates is your decision to make
+with the report in hand — this tool will not make it for you.
+
+What it picks up:
+
+| | |
 |---|---|
-| `run` | scan, then report |
-| `scan` | extract, fingerprint, update the store |
-| `report` | group and report from the store — **never contacts Tika** |
-| `config` | print effective settings and where each came from |
-| `doctor` | check the Tika server, OCR availability, paths |
-| `stats` | summarise the store |
-| `formats` | list the file formats that can be read (`--live` asks your server) |
-| `purge-text` | delete the opt-in extracted-text store |
+| **Recursive** | every subdirectory, to any depth |
+| **Deterministic order** | the walk is sorted, so two runs see files in the same order |
+| **Skipped** | dotfiles and dot-directories, `.DS_Store`, `Thumbs.db`, `.gitkeep` |
+| **Symlinks** | not followed, so a link loop cannot hang the scan and a file linked twice is not counted twice |
+| **Zero-byte files** | recorded with status `empty`, never sent to Tika |
+
+Two directories you should not confuse:
+
+- `--input` is **where the documents are**.
+- `--root` is **where the tool keeps its own files** — `db/`, `reports/`,
+  `logs/`. It defaults to the current directory. Use it when you want to
+  scan a share but keep the store somewhere else:
+
+```bash
+jarvis-dedup run --root ~/dedup-workspace --input /mnt/share/legal
+```
+
+### The commands
+
+```bash
+jarvis-dedup doctor        # start here: is Tika up, is OCR present, are paths writable
+jarvis-dedup run           # scan, then report
+```
+
+| command | needs Tika? | what it does |
+|---|---|---|
+| `run` | yes | `scan` then `report`, the usual entry point |
+| `scan` | yes | extract, fingerprint, update the store — writes no report |
+| `report` | **no** | group and report from the store alone |
+| `doctor` | yes | check the server, OCR languages, paths and permissions |
+| `config` | no | print effective settings and where each value came from |
+| `formats` | no | list readable formats (`--live` asks your running server) |
+| `stats` | no | summarise the store: counts, OCR usage, store size |
+| `purge-text` | no | delete the opt-in extracted-text store |
+
+The split between `scan` and `report` is the useful part. Extraction is the
+slow, Tika-dependent step; grouping is neither. Once a corpus is scanned you
+can re-group it at as many thresholds as you like, in seconds, offline:
+
+```bash
+jarvis-dedup scan                      # once, slow, needs Tika
+jarvis-dedup report --threshold 0.95   # strict
+jarvis-dedup report --threshold 0.85   # looser — same store, no re-extraction
+```
+
+`config` is the one to reach for when a setting is not doing what you expect.
+It prints each value *and its source*, so a stray environment variable has
+nowhere to hide:
+
+```bash
+jarvis-dedup config          # effective settings, with provenance
+jarvis-dedup config --env    # every environment variable that is read
+```
+
+### Flags
+
+Flags are grouped by what they affect. Anything not listed for a command is
+accepted but ignored — `report` never contacts Tika, so OCR flags do nothing
+there.
+
+**Input and output**
+
+| flag | default | meaning |
+|---|---|---|
+| `--input DIR` | `<root>/input` | directory to read documents from |
+| `--root DIR` | current directory | where `db/`, `reports/` and `logs/` live |
+| `--config FILE` | — | TOML config file to load |
+| `--no-html` | off | write only `latest.json`, skip the HTML report |
+| `--include-exact` | off | also list exact-duplicate groups in the near-duplicate section |
+| `-v`, `--verbose` | off | per-file progress |
+
+**Matching**
+
+| flag | default | meaning |
+|---|---|---|
+| `--threshold T` | `0.95` | Jaccard similarity at which two documents count as near-duplicates |
+| `--shingle-size N` | `5` | words per shingle; lower tolerates more word-level error |
+| `--num-perm N` | `128` | MinHash permutations; higher is more accurate and larger |
+| `--approx` | off | score from MinHash estimates instead of exact Jaccard — roughly 9× smaller store, approximate scores |
+
+See [Choosing a threshold](#choosing-a-threshold) before changing the first two.
+
+**Storage**
+
+| flag | default | meaning |
+|---|---|---|
+| `--store DSN` | `db/fingerprints.json` | fingerprint store; a bare path picks a backend by extension |
+| `--text-store DSN` | `db/extracted_text.json` | where `--with-text` puts readable text |
+| `--text-max-chars N` | `200000` | per-document cap on captured text |
+| `--with-text` | **off** | **also store the extracted text.** Off by default for a reason — see [Privacy model](#privacy-model) |
+| `--rebuild` | off | ignore cached fingerprints and re-extract everything |
+| `--no-prune` | off | keep records for files that no longer exist |
+
+**Tika and OCR**
+
+| flag | default | meaning |
+|---|---|---|
+| `--tika-url URL` | `http://localhost:9998` | Tika Server endpoint |
+| `--ocr-language LANG` | Tika's default | Tesseract language, e.g. `eng`, `deu`, `eng+deu` |
+| `--ocr-psm N` | Tesseract's default | page segmentation mode; `11` suits sparse text and screenshots |
+
+**Performance**
+
+| flag | default | meaning |
+|---|---|---|
+| `--workers N` | auto (2× CPUs, capped at 16) | parallel extraction threads. Cannot change the result — only how fast you get it |
 
 Common adjustments:
 
@@ -192,6 +308,10 @@ jarvis-dedup run --rebuild               # ignore cached fingerprints
 jarvis-dedup run --workers 8             # parallel extraction (default: auto)
 ```
 
+Every flag also has an environment variable and a TOML key — see
+[docs/configuration.md](https://github.com/drona-jarvis-org/jarvis-dedup/blob/main/docs/configuration.md)
+for the full precedence rules.
+
 Outputs:
 
 ```
@@ -201,6 +321,10 @@ reports/latest.json       groups, per-file verdicts, every pairwise score
 reports/latest.html       interactive report — open this one
 logs/run_*.log            names, hashes and scores; never text
 ```
+
+**Back up `db/.secret_key`.** Fingerprints are keyed with it. Lose it and
+every stored hash becomes meaningless — you would have to re-extract the
+whole corpus to compare anything again.
 
 ### The HTML report
 
