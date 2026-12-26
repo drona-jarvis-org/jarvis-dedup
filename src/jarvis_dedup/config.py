@@ -46,7 +46,9 @@ ENV_VARS: dict[str, str] = {
     "JARVIS_DEDUP_STORE": "fingerprint store DSN (path, json://, sqlite://)",
     "JARVIS_DEDUP_KEY_PATH": "file holding the HMAC key",
     "JARVIS_DEDUP_KEY": "HMAC key as hex; overrides the key file entirely",
-    "JARVIS_DEDUP_TEXT_PATH": "opt-in extracted-text store (--with-text)",
+    "JARVIS_DEDUP_TEXT_STORE": "opt-in extracted-text store DSN (--with-text)",
+    "JARVIS_DEDUP_TEXT_PATH": "alias of JARVIS_DEDUP_TEXT_STORE (0.2.0 name)",
+    "JARVIS_DEDUP_TEXT_MAX_CHARS": "per-document cap on captured text",
     "JARVIS_DEDUP_LOG_DIR": "where run logs are written",
     "JARVIS_DEDUP_REPORT_DIR": "where reports are written",
     "JARVIS_DEDUP_THRESHOLD": "near-duplicate threshold, 0-1",
@@ -249,8 +251,14 @@ class Config:
     #: json:// and sqlite:// are explicit. See jarvis_dedup.storage.
     store_dsn: str = "db/fingerprints.json"
     key_path: Path = Path("db/.secret_key")
-    # Opt-in plaintext store for the HTML report (see textstore.py).
-    text_path: Path = Path("db/extracted_text.json")
+    #: Opt-in plaintext store for the HTML report. A DSN, exactly like
+    #: `store_dsn`: a bare path picks a backend by extension, json:// and
+    #: sqlite:// are explicit, and third parties can register their own.
+    #: See jarvis_dedup.textstore.
+    text_dsn: str = "db/extracted_text.json"
+    #: Per-document cap on captured text, so one enormous document cannot
+    #: make the HTML report unopenable.
+    text_max_chars: int = 200_000
     log_dir: Path = Path("logs")
     report_dir: Path = Path("reports")
 
@@ -277,12 +285,13 @@ class Config:
 
     def __post_init__(self) -> None:
         self.root = Path(self.root).resolve()
-        for name in ("input_dir", "key_path", "text_path", "log_dir", "report_dir"):
+        for name in ("input_dir", "key_path", "log_dir", "report_dir"):
             value = Path(getattr(self, name))
             if not value.is_absolute():
                 value = self.root / value
             setattr(self, name, value)
         self.store_dsn = _resolve_store_dsn(str(self.store_dsn), self.root)
+        self.text_dsn = _resolve_text_dsn(str(self.text_dsn), self.root)
 
     def effective_workers(self) -> int:
         """Resolve ``workers=0`` into a real thread count.
@@ -311,6 +320,20 @@ class Config:
     def db_path(self, value) -> None:
         self.store_dsn = _resolve_store_dsn(str(value), self.root)
 
+    @property
+    def text_path(self) -> Path:
+        """The text store as a filesystem path, when it is one.
+
+        Retained because 0.2.0 exposed `text_path`; prefer `text_dsn`.
+        """
+        from .textstore import parse_text_dsn
+        _, base, _ = parse_text_dsn(self.text_dsn)
+        return Path(base)
+
+    @text_path.setter
+    def text_path(self, value) -> None:
+        self.text_dsn = _resolve_text_dsn(str(value), self.root)
+
     # -- construction -----------------------------------------------------
     @classmethod
     def from_env(cls, config_file: str | Path | None = None) -> Config:
@@ -326,7 +349,8 @@ class Config:
             "input_dir": ("JARVIS_DEDUP_INPUT_DIR", cls.input_dir),
             "store_dsn": ("JARVIS_DEDUP_STORE", cls.store_dsn),
             "key_path": ("JARVIS_DEDUP_KEY_PATH", cls.key_path),
-            "text_path": ("JARVIS_DEDUP_TEXT_PATH", cls.text_path),
+            "text_dsn": ("JARVIS_DEDUP_TEXT_STORE", cls.text_dsn),
+            "text_max_chars": ("JARVIS_DEDUP_TEXT_MAX_CHARS", cls.text_max_chars),
             "log_dir": ("JARVIS_DEDUP_LOG_DIR", cls.log_dir),
             "report_dir": ("JARVIS_DEDUP_REPORT_DIR", cls.report_dir),
             "near_threshold": ("JARVIS_DEDUP_THRESHOLD", cls.near_threshold),
@@ -347,6 +371,13 @@ class Config:
             else:
                 sources[name] = "default"
 
+        # 0.2.0 spelled this JARVIS_DEDUP_TEXT_PATH. Honour it when the
+        # current name is unset, so an existing deployment keeps working.
+        if sources.get("text_dsn") != "env:JARVIS_DEDUP_TEXT_STORE":
+            if (legacy := _env("JARVIS_DEDUP_TEXT_PATH")) is not None:
+                values["text_dsn"] = legacy
+                sources["text_dsn"] = "env:JARVIS_DEDUP_TEXT_PATH"
+
         cfg = cls(
             **values,
             tika=TikaConfig.from_env(file_values.get("tika")),
@@ -360,7 +391,9 @@ class Config:
         out = {
             "root": str(self.root), "input_dir": str(self.input_dir),
             "store_dsn": self.store_dsn, "key_path": str(self.key_path),
-            "text_path": str(self.text_path), "log_dir": str(self.log_dir),
+            "text_dsn": self.text_dsn,
+            "text_max_chars": self.text_max_chars,
+            "log_dir": str(self.log_dir),
             "report_dir": str(self.report_dir),
             "near_threshold": self.near_threshold,
             "max_file_mb": self.max_file_mb,
@@ -379,6 +412,17 @@ def _resolve_store_dsn(dsn: str, root: Path) -> str:
     """Make a bare relative path absolute; leave real DSNs untouched."""
     from .storage import parse_dsn
     scheme, base, _ = parse_dsn(dsn)
+    if scheme in ("json", "sqlite", "sqlite3") and "://" not in dsn:
+        path = Path(base)
+        if not path.is_absolute():
+            return str(root / path)
+    return dsn
+
+
+def _resolve_text_dsn(dsn: str, root: Path) -> str:
+    """Make a bare relative path absolute; leave real DSNs untouched."""
+    from .textstore import parse_text_dsn
+    scheme, base, _ = parse_text_dsn(dsn)
     if scheme in ("json", "sqlite", "sqlite3") and "://" not in dsn:
         path = Path(base)
         if not path.is_absolute():

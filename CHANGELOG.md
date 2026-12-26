@@ -47,8 +47,33 @@ stores remain valid and do not need rebuilding.**
   slide quietly.
 - `CODE_OF_CONDUCT.md`, `.github/dependabot.yml`, and a release workflow
   that publishes to PyPI via Trusted Publishing — no stored API token.
+- **The extracted-text store is now pluggable**, with its own DSN, registry
+  and `jarvis_dedup.textstore` entry-point group — the same mechanism the
+  fingerprint store uses, kept deliberately separate because a backend there
+  holds *readable documents* rather than hashes. Ships `json` (the previous
+  behaviour) and `sqlite`. New `--text-store` flag and
+  `JARVIS_DEDUP_TEXT_STORE`.
+- `--text-max-chars` / `JARVIS_DEDUP_TEXT_MAX_CHARS`. The per-document cap
+  on captured text was hard-coded at 200,000 and never reachable from
+  configuration; it was the last hard-coded setting in the project.
+- **`jarvis-dedup formats`** — what can be read, in three tiers of
+  confidence: *verified* (exercised end-to-end, a test fails if it breaks),
+  *supported* (Tika ships a parser, not pinned by a test here), *declared*
+  (everything else). `--live` asks your own Tika server instead, which is
+  the only answer that cannot go stale.
+- [`FORMATS.md`](FORMATS.md): the format tiers, OCR coverage and tuning,
+  per-format handling, the normalisation pipeline, and what happens to files
+  that yield no text.
+- A **"choosing a threshold"** section in the README, deriving the edit
+  budget per document length from `e ≤ S(1−T)/(k(1+T))` and giving concrete
+  starting points per corpus type. A test re-derives the published table
+  from the formula so the two cannot drift.
 
 ### Changed
+- `Config.text_path` is now `Config.text_dsn`, a DSN rather than a path.
+  `text_path` is retained as a property, and `JARVIS_DEDUP_TEXT_PATH` is
+  still honoured, so existing setups keep working.
+- `jarvis-dedup config` reports both backend registries separately.
 - `TikaExtractor` is now safe to use from several threads: each thread gets
   its own `requests.Session`, since `Session` is not documented as
   thread-safe. An explicitly injected session is still shared, which is what
@@ -62,6 +87,14 @@ stores remain valid and do not need rebuilding.**
   PUT an empty body on the second attempt and returned no text for a
   perfectly good document. Found while writing the retry tests; the bug
   never shipped, and there is now a test pinning the behaviour.
+- The new text backends passed the whole DSN into `Path()`, so
+  `sqlite:///var/texts.db` was treated as a *relative* path and the store
+  was written under a directory literally named `sqlite:`. Caught by running
+  it end-to-end rather than by the unit tests, which compared the wrong path
+  against the wrong path; there is now a test pinning the absolute location.
+- Opening a SQLite text backend created the database as a side effect, so
+  merely asking whether a text store existed left an empty one behind on
+  every `report` run. Opening is now free of side effects.
 
 ## [0.2.0] - 2026-12-20
 

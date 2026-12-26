@@ -5,6 +5,7 @@
     jarvis-dedup report    group from the db only, no Tika needed
     jarvis-dedup doctor    check Tika server + OCR availability
     jarvis-dedup stats     summarise the db
+    jarvis-dedup formats   list the file formats that can be read
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__
+from . import formats as formats_mod
 from .config import ENV_VARS, Config, FingerprintParams
 from .dedup import run_dedup, select_bands
 from .extract import TikaExtractor, TikaUnavailable
@@ -26,7 +28,7 @@ from .pipeline import ScanStats, scan
 from .report import build_report, render_text, write_report
 from .storage import available_backends
 from .store import FingerprintStore, key_id, load_or_create_key
-from .textstore import TextStore
+from .textstore import TextStore, available_text_backends
 
 log = logging.getLogger("jarvis_dedup")
 _LOG_PATH: Path | None = None
@@ -77,6 +79,13 @@ def build_config(args: argparse.Namespace) -> Config:
     if getattr(args, "workers", None) is not None:
         config.workers = args.workers
         config.sources["workers"] = "cli"
+    if text_dsn := getattr(args, "text_store", None):
+        config.text_dsn = str(text_dsn)
+        config.sources["text_dsn"] = "cli"
+        config.__post_init__()
+    if getattr(args, "text_max_chars", None) is not None:
+        config.text_max_chars = args.text_max_chars
+        config.sources["text_max_chars"] = "cli"
     config.params = FingerprintParams(
         shingle_size=getattr(args, "shingle_size", None) or config.params.shingle_size,
         num_perm=getattr(args, "num_perm", None) or config.params.num_perm,
@@ -161,11 +170,12 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
     text_store = None
     if getattr(args, "with_text", False):
-        text_store = TextStore(config.text_path).load()
+        text_store = TextStore(config.text_dsn,
+                               max_chars=config.text_max_chars).load()
         log.warning(
             "--with-text: extracted document text WILL be written to %s in "
             "cleartext (mode 0600). The fingerprint db stays text-free.",
-            config.text_path,
+            text_store.describe(),
         )
 
     try:
@@ -184,7 +194,8 @@ def cmd_scan(args: argparse.Namespace) -> int:
     store.save()
     if text_store is not None:
         text_store.save()
-        log.info("extracted text stored for %d file(s): %s", len(text_store), config.text_path)
+        log.info("extracted text stored for %d file(s): %s",
+                 len(text_store), text_store.describe())
     _log_stats(stats, store, log_path)
     return 0 if not stats.errors else 1
 
@@ -231,8 +242,9 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not getattr(args, "no_html", False):
         texts: dict | None = None
         stale: dict = {}
-        if config.text_path.exists():
-            fresh, stale = TextStore(config.text_path).load().reconcile(store.files)
+        maybe_text = TextStore(config.text_dsn, max_chars=config.text_max_chars)
+        if maybe_text.exists():
+            fresh, stale = maybe_text.load().reconcile(store.files)
             texts = fresh or None
             if stale:
                 log.warning(
@@ -264,13 +276,14 @@ def cmd_run(args: argparse.Namespace) -> int:
 def cmd_purge_text(args: argparse.Namespace) -> int:
     """Delete the plaintext store, leaving fingerprints and reports intact."""
     config = build_config(args)
-    store = TextStore(config.text_path)
+    store = TextStore(config.text_dsn, max_chars=config.text_max_chars)
+    described = store.describe()
     if store.delete():
-        print(f"deleted {config.text_path}")
+        print(f"deleted {described}")
         print("note: HTML reports already written still embed the text - "
               f"remove {config.report_dir}/*.html too if that matters.")
         return 0
-    print(f"nothing to delete: {config.text_path} does not exist")
+    print(f"nothing to delete: {described} does not exist")
     return 0
 
 
@@ -292,9 +305,27 @@ def cmd_config(args: argparse.Namespace) -> int:
     for name, value in config.effective().items():
         origin = config.sources.get(name, "default")
         print(f"  {name:<{width}}  {str(value):<42}  [{origin}]")
-    print(f"\n  storage backends available: "
-          f"{', '.join(available_backends())}")
+    print(f"\n  fingerprint store backends: {', '.join(available_backends())}")
+    print(f"  text store backends       : {', '.join(available_text_backends())}")
     print("  run with --env to list every environment variable")
+    return 0
+
+
+def cmd_formats(args: argparse.Namespace) -> int:
+    """What can be read, in three tiers of confidence.
+
+    Works offline. With --live it also asks your Tika server what it really
+    supports, which is the only answer that cannot go stale.
+    """
+    live = None
+    if getattr(args, "live", False):
+        config = build_config(args)
+        try:
+            live = formats_mod.probe(TikaExtractor(config.tika))
+        except TikaUnavailable as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    print(formats_mod.render(live))
     return 0
 
 
@@ -377,6 +408,15 @@ def build_parser() -> argparse.ArgumentParser:
             help="score near-duplicates from MinHash estimates instead of exact "
                  "Jaccard; smaller db, +/-0.02 similarity error at the 0.95 cutoff",
         )
+        p.add_argument(
+            "--text-store",
+            help="DSN for the opt-in extracted-text store (--with-text). "
+                 "Same addressing as --store: a bare path picks a backend by "
+                 "extension, json:// and sqlite:// are explicit, and custom "
+                 "backends can be registered. "
+                 "(default: <root>/db/extracted_text.json)")
+        p.add_argument("--text-max-chars", type=int, metavar="N",
+                       help="per-document cap on captured text (default 200000)")
         p.add_argument("--no-html", action="store_true",
                        help="write only the JSON report, skip the HTML one")
         if extraction:
@@ -434,6 +474,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_config.add_argument("--env", action="store_true",
                           help="list every environment variable instead")
     p_config.set_defaults(func=cmd_config)
+
+    p_formats = sub.add_parser(
+        "formats", help="list the file formats that can be read")
+    common(p_formats, extraction=True)
+    p_formats.add_argument(
+        "--live", action="store_true",
+        help="also ask the running Tika server what it actually supports")
+    p_formats.set_defaults(func=cmd_formats)
 
     p_stats = sub.add_parser("stats", help="summarise the store")
     common(p_stats, extraction=False)

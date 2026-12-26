@@ -48,7 +48,57 @@ machinery:
 | **T2** | do these say *almost* the same thing? | Jaccard over word shingles | revisions, one clause changed, OCR variants |
 
 T0 is not redundant: it needs no text, so it still works when a file fails to
-parse or OCR is unavailable.
+parse or OCR is unavailable. Two identical scans nobody could OCR are still
+correctly reported as duplicates of each other.
+
+**Matching is format-blind.** Extraction cares about file formats; matching
+does not. Once text is extracted and normalised, a `.docx` and a `.pdf` of
+the same document are the same string, so they produce the same hash:
+
+```
+contract.docx  ─┐
+contract.pdf   ─┼→  extract → normalise → one identical content hash
+contract.txt   ─┤
+scan_of_it.png ─┘   (this one arrives via OCR)
+```
+
+Four files, zero bytes in common, one group.
+
+### What each tier can be tuned with
+
+| tier | knobs |
+|---|---|
+| **T0** | nothing — a file either has the same bytes or it does not |
+| **T1** | normalisation rules (`NORMALIZER_VERSION`) |
+| **T2** | `--threshold`, `--shingle-size`, `--num-perm`, `--approx` |
+
+Everything in that last row is a flag, an environment variable and a config
+file key. See [choosing a threshold](#choosing-a-threshold) for what to
+actually set them to.
+
+### What it can read
+
+Tika reads **1,682 media types across 84 parsers**, so the honest answer is
+in tiers of confidence rather than one number:
+
+| tier | meaning | examples |
+|---|---|---|
+| **Verified** | exercised end-to-end; a test fails if it breaks | `.txt` `.pdf` `.docx` `.xlsx` `.pptx` `.png` `.jpg` |
+| **Supported** | Tika ships a parser, in common use, not pinned by a test here | `.doc` `.xls` `.ppt` `.odt` `.rtf` `.html` `.csv` `.eml` `.msg` `.epub` `.zip` |
+| **Declared** | everything else Tika advertises | ask your own server |
+
+```bash
+jarvis-dedup formats          # the tiers above; works offline
+jarvis-dedup formats --live   # what YOUR Tika server actually supports
+```
+
+**OCR** covers `.png` `.jpg` `.jpeg` `.tif` `.tiff` `.bmp` `.gif` `.jp2`
+`.jpx` `.ppm` — and only when the Tika server has Tesseract. Without it,
+images silently yield empty text rather than failing, which is the most
+common setup mistake; `jarvis-dedup doctor` checks for exactly that.
+
+Full detail, including per-format handling and normalisation:
+**[FORMATS.md](FORMATS.md)**.
 
 ## What makes it different
 
@@ -116,6 +166,7 @@ report.
 | `config` | print effective settings and where each came from |
 | `doctor` | check the Tika server, OCR availability, paths |
 | `stats` | summarise the store |
+| `formats` | list the file formats that can be read (`--live` asks your server) |
 | `purge-text` | delete the opt-in extracted-text store |
 
 Common adjustments:
@@ -239,6 +290,23 @@ SQLite backend does both, which removes the in-memory shortlist index
 (measured ~9 KB per document, 0.9 GB at 100,000). Full contract in
 [docs/storage.md](docs/storage.md).
 
+**Both stores are pluggable, separately.** The opt-in extracted-text store
+(`--with-text`) has its own DSN and its own registry, because a backend
+there holds *readable documents* rather than hashes and deserves a
+deliberate, separate decision:
+
+```bash
+jarvis-dedup run --with-text --text-store sqlite:///var/lib/texts.db
+```
+
+```toml
+[project.entry-points."jarvis_dedup.textstore"]
+vault = "my_package.backend:VaultTextBackend"
+```
+
+Nothing about storage is hard-coded: location, backend and the per-document
+text cap are all configurable. `jarvis-dedup config` prints both registries.
+
 ## Configuration
 
 Nothing is hard-coded. Every setting has a default, an environment variable
@@ -271,6 +339,47 @@ export JARVIS_DEDUP_KEY="$(vault read -field=key secret/jarvis-dedup)"
 ```
 
 All settings: [docs/configuration.md](docs/configuration.md).
+
+### Choosing a threshold
+
+The default is `0.95`. What that actually means is derivable rather than
+arbitrary — the similarity of two documents that differ by `e` word edits,
+where `S` is the shingle count and `k` the shingle size, is:
+
+```
+J ≈ (S − k·e) / (S + k·e)        rearranged:   e ≤ S(1 − T) / (k(1 + T))
+```
+
+Each edited word perturbs `k` shingles, so a 5-word shingle amplifies every
+edit fivefold. At `T = 0.95` and `k = 5` that is **`e ≤ S / 195`**:
+
+| document length | edits tolerated at 0.95 | at 0.90 | at 0.85 |
+|---|---|---|---|
+| 200 words | 1 | 2 | 3 |
+| 500 words | 2 | 5 | 8 |
+| 2,000 words | 10 | 21 | 32 |
+| 10,000 words | 51 | 105 | 162 |
+
+So a 200-word document is a *bad* candidate for `0.95`: one changed word
+drops it out. Short documents need a lower threshold, or a smaller shingle.
+
+| if your corpus is… | use |
+|---|---|
+| clean text, near-identical revisions | `--threshold 0.95` (default) |
+| OCR-heavy, scans, photos | `--threshold 0.85` and `--shingle-size 3` |
+| short documents (under ~300 words) | `--threshold 0.85`, or `--shingle-size 3` |
+| legal/contract text, boilerplate-heavy | `--threshold 0.97` to avoid grouping on shared boilerplate |
+
+`--shingle-size 3` is the other dial: it lowers the amplification from 5× to
+3×, so it tolerates more word-level error at the same threshold, at the cost
+of more coincidental matches between unrelated documents.
+
+**What is not yet measured:** precision and recall against a labelled
+corpus. The formula above tells you the edit tolerance exactly; it does not
+tell you how often two genuinely unrelated documents cross your threshold on
+*your* data. Treat the table as a starting point, not a guarantee, and check
+the per-pair scores in the HTML report. This is tracked as an open spike
+([docs/design-and-spike.md](docs/design-and-spike.md), S2).
 
 ## Privacy model
 

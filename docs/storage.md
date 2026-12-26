@@ -195,3 +195,83 @@ silently mis-grouping:
 
 The fix in every case is `--rebuild`. The JSON layout is unchanged since
 0.1.0, so upgrading the package alone does not force a rebuild.
+
+---
+
+## The extracted-text store
+
+There are **two** pluggable stores, and they are deliberately separate.
+
+| | fingerprint store | extracted-text store |
+|---|---|---|
+| holds | keyed hashes, MinHash signatures | **readable document text** |
+| written | always | only with `--with-text` |
+| DSN | `--store` / `JARVIS_DEDUP_STORE` | `--text-store` / `JARVIS_DEDUP_TEXT_STORE` |
+| entry-point group | `jarvis_dedup.storage` | `jarvis_dedup.textstore` |
+| base class | `FingerprintBackend` | `TextBackend` |
+| ships | `json`, `sqlite` | `json`, `sqlite` |
+
+They do not share a registry, and that is on purpose. A fingerprint backend
+stores irreversible hashes — losing one is an operational problem. A text
+backend stores the documents themselves, so pointing it somewhere is a
+decision with a privacy consequence, and it should not be possible to make
+it by accident while configuring something else.
+
+```bash
+jarvis-dedup run --with-text --text-store sqlite:///var/lib/texts.db
+jarvis-dedup purge-text      --text-store sqlite:///var/lib/texts.db
+```
+
+### Writing one
+
+`TextBackend` is a smaller contract than `FingerprintBackend`. The facade
+(`TextStore`) owns everything that matters — truncation, binding text to the
+digest of the bytes it came from, reconciliation — so a backend only
+persists:
+
+```python
+from jarvis_dedup.textstore import TextBackend, register_text_backend
+
+class VaultTextBackend(TextBackend):
+    scheme = "vault"
+
+    def load(self) -> dict[str, dict]: ...
+    def save(self, data: dict[str, dict]) -> None: ...
+    def delete(self) -> bool: ...
+    def exists(self) -> bool: ...
+
+register_text_backend("vault", VaultTextBackend)
+```
+
+Four obligations, in order of how easy they are to get wrong:
+
+1. **`load()` must never raise.** A corrupt or absent store returns `{}`.
+   Text here is a convenience for the report, never an input to matching, so
+   it must not be able to stop a scan.
+2. **`delete()` must genuinely remove the text.** It backs `purge-text`,
+   which is a privacy control. Remove sidecars too — SQLite's `-wal` can
+   hold readable text after the `.db` is gone, and the shipped backend
+   deletes all three files for that reason.
+3. **`open()` must have no side effects.** `exists()` and `purge-text` both
+   construct a backend just to ask a question. Creating an empty store as a
+   side effect of asking leaves stray files around and implies text was
+   captured when none was. The shipped SQLite backend connects lazily.
+4. **Restrict access as far as the platform allows.** Both shipped backends
+   `chmod 0600`, and the JSON one tightens the temp file *before* the rename
+   so the plaintext is never briefly world-readable under its final name.
+
+If you write a backend that sends text off the machine, document it loudly.
+It inverts the property the rest of this project is built around.
+
+### Sizing
+
+`text_max_chars` (default 200,000, `JARVIS_DEDUP_TEXT_MAX_CHARS`) caps what
+is captured per document, so one enormous file cannot make the HTML report
+unopenable. The full length is still recorded, and the entry is flagged
+`truncated`, so the report can say so rather than silently showing a
+fragment.
+
+Both stores load the whole mapping into memory. For the text store that is
+the current limit on how large it can usefully get; SQLite buys queryability
+and transactional saves, not lower peak memory. Making the facade stream
+would change that, and is not done.

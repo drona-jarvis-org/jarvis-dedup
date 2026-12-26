@@ -159,7 +159,10 @@ def test_config_command_runs(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "effective configuration" in out
     assert "near_threshold" in out
-    assert "storage backends available" in out
+    # Both registries are reported: the fingerprint store and the text store
+    # are separately pluggable, and `config` must say so for each.
+    assert "fingerprint store backends" in out
+    assert "text store backends" in out
 
 
 def test_config_env_command_lists_every_variable(tmp_path, monkeypatch, capsys):

@@ -68,7 +68,9 @@ was actually used.
 | `store_dsn` | `JARVIS_DEDUP_STORE` | `db/fingerprints.json` | where fingerprints live — see [storage.md](storage.md) |
 | `key_path` | `JARVIS_DEDUP_KEY_PATH` | `db/.secret_key` | file holding the HMAC key |
 | — | `JARVIS_DEDUP_KEY` | unset | the key itself, as hex; overrides the file entirely |
-| `text_path` | `JARVIS_DEDUP_TEXT_PATH` | `db/extracted_text.json` | opt-in plaintext store for `--with-text` |
+| `text_dsn` | `JARVIS_DEDUP_TEXT_STORE` | `db/extracted_text.json` | opt-in plaintext store for `--with-text` — a DSN, pluggable exactly like `store_dsn` |
+| — | `JARVIS_DEDUP_TEXT_PATH` | unset | the 0.2.0 name for the above; still honoured |
+| `text_max_chars` | `JARVIS_DEDUP_TEXT_MAX_CHARS` | `200000` | per-document cap on captured text, so one huge document cannot make the HTML report unopenable |
 | `log_dir` | `JARVIS_DEDUP_LOG_DIR` | `logs` | run logs |
 | `report_dir` | `JARVIS_DEDUP_REPORT_DIR` | `reports` | JSON and HTML reports |
 

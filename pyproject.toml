@@ -57,6 +57,13 @@ jarvis-dedup = "jarvis_dedup.cli:main"
 json = "jarvis_dedup.storage.json_backend:JsonBackend"
 sqlite = "jarvis_dedup.storage.sqlite_backend:SqliteBackend"
 
+# The opt-in extracted-text store is separately pluggable, through its own
+# group. A backend here holds readable documents, so it is kept distinct
+# from the fingerprint store rather than sharing one registry.
+[project.entry-points."jarvis_dedup.textstore"]
+json = "jarvis_dedup.textstore.json_backend:JsonTextBackend"
+sqlite = "jarvis_dedup.textstore.sqlite_backend:SqliteTextBackend"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
