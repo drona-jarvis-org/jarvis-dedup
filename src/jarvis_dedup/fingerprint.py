@@ -39,11 +39,26 @@ def file_hash(path, chunk_size: int = 1 << 20) -> str:
     Unkeyed on purpose: this one is about file identity, is useful across
     machines, and reveals nothing beyond "these two files are the same file".
     """
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        while chunk := handle.read(chunk_size):
-            digest.update(chunk)
+        return stream_hash(handle, chunk_size)
+
+
+def stream_hash(handle, chunk_size: int = 1 << 20) -> str:
+    """Same digest as :func:`file_hash`, over an already-open binary stream.
+
+    Remote sources (SMB, SFTP, object stores, Graph) hand back a file-like
+    object, not a path. Chunked so a multi-gigabyte object never has to be
+    resident to be hashed.
+    """
+    digest = hashlib.sha256()
+    while chunk := handle.read(chunk_size):
+        digest.update(chunk)
     return digest.hexdigest()
+
+
+def bytes_hash(data: bytes) -> str:
+    """Same digest as :func:`file_hash`, over bytes already in hand."""
+    return hashlib.sha256(data).hexdigest()
 
 
 def shingle_hash(shingle: str, key: bytes) -> int:

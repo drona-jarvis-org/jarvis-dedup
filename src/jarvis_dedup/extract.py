@@ -12,13 +12,16 @@ invoked directly from Python.
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import random
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import IO
 
 import requests
 
@@ -177,27 +180,49 @@ class TikaExtractor:
     # -- extraction -------------------------------------------------------
     def extract(self, path: Path) -> Extraction:
         """Extract text (with OCR where applicable) from a single file."""
+        return self._extract(lambda: open(path, "rb"), path.name)
+
+    def extract_bytes(self, data: bytes, name: str = "document") -> Extraction:
+        """Extract from bytes already in memory.
+
+        The path-free entry point. Anything that is not a local file - an
+        object fetched over SMB or HTTP, a Graph download, a byte string a
+        caller already holds - goes through here, so no source has to spill
+        to a temporary file just to be read.
+
+        ``name`` is used only for error messages and for Tika's own filename
+        hint; it need not exist on disk.
+        """
+        return self._extract(lambda: io.BytesIO(data), name)
+
+    def _extract(self, body_factory: Callable[[], IO[bytes]], what: str) -> Extraction:
+        """One request, one Extraction. ``body_factory`` is called per attempt.
+
+        It is a factory rather than a stream because a retry needs a body
+        positioned at zero; a stream consumed by a failed attempt cannot be
+        sent again.
+        """
         url = f"{self.config.url.rstrip('/')}/rmeta/text"
         response = self._request(
             "PUT", url,
-            what=path.name,
-            body_factory=lambda: open(path, "rb"),
+            what=what,
+            body_factory=body_factory,
             headers=self.config.headers(),
             timeout=self.config.timeout_seconds,
         )
 
         if response.status_code == 422:
-            raise TikaExtractionError(f"Tika could not parse {path.name} (HTTP 422)")
+            raise TikaExtractionError(f"Tika could not parse {what} (HTTP 422)")
         if response.status_code >= 400:
             raise TikaExtractionError(
-                f"Tika returned HTTP {response.status_code} for {path.name}"
+                f"Tika returned HTTP {response.status_code} for {what}"
             )
 
         try:
             documents = response.json()
         except json.JSONDecodeError as exc:
             raise TikaExtractionError(
-                f"Tika returned non-JSON for {path.name}: {exc}"
+                f"Tika returned non-JSON for {what}: {exc}"
             ) from exc
 
         return self._merge(documents)
