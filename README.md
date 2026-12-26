@@ -1,4 +1,8 @@
+<div align="center">
+
 # jarvis-dedup
+
+### Find duplicate and near-duplicate documents — including scanned images — **without ever storing the documents.**
 
 [![PyPI](https://img.shields.io/pypi/v/jarvis-dedup)](https://pypi.org/project/jarvis-dedup/)
 [![CI](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml/badge.svg)](https://github.com/drona-jarvis-org/jarvis-dedup/actions/workflows/ci.yml)
@@ -7,46 +11,90 @@
 [![Coverage](https://img.shields.io/badge/coverage-88%25-brightgreen)](#development)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-blue)](https://mypy-lang.org/)
 
-**Find duplicate and near-duplicate documents — including scanned images —
-without ever storing the documents.**
+**[Install](#install)** · **[Quick start](#quick-start)** · **[Use from code](#use-it-from-code)** ·
+**[Business cases](#where-this-earns-its-keep)** · **[Privacy model](#privacy-model)** · **[Docs](https://github.com/drona-jarvis-org/jarvis-dedup/tree/main/docs)**
 
-jarvis-dedup reads your files, derives irreversible fingerprints from the
-text, throws the text away, and does all its matching on the fingerprints.
-The database it leaves behind contains keyed hashes and nothing else: you can
-copy it, back it up, or hand it to another team without exposing a single
-word of a document.
+</div>
+
+---
+
+Text is extracted, fingerprinted, and **destroyed**. What persists is a keyed,
+irreversible hash. Copy the database, back it up, or hand it to another team —
+it exposes no word of any document. Steal it and you cannot reconstruct a
+sentence, or even confirm a document you already guessed.
+
+That constraint is the point. The organisations with the most duplicate data —
+legal, healthcare, financial services, government — are the ones least able to
+hand their documents to a tool.
+
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**Finds what hashing misses**
+
+A PDF and a DOCX of one contract share no bytes. Matching is on normalised
+text, so they match anyway — and so does the draft with three words changed.
+
+</td>
+<td width="33%" valign="top">
+
+**Stores nothing readable**
+
+HMAC-SHA256 over normalised text. No document text, no reversible digest, no
+plaintext anywhere in the store.
+
+</td>
+<td width="33%" valign="top">
+
+**Deterministic and explainable**
+
+Same inputs, same fingerprints, every run. Every verdict shows the pair, the
+score, and the method that decided it.
+
+</td>
+</tr>
+</table>
+
+---
+
+## Quick start
 
 ```bash
-jarvis-dedup run
+pip install jarvis-dedup
+```
+
+```bash
+jarvis-dedup run --input /path/to/documents
 ```
 
 ```
-files fingerprinted : 34 / 34      (10 via OCR, 0 with no text)
+files fingerprinted : 13   (of 13 in db, 0 via OCR)
 
-T0  BYTE-IDENTICAL FILES  (5 groups)
-      - quarterly_data.xlsx              - quarterly_data copy.xlsx
+T0  BYTE-IDENTICAL FILES  (2 groups)
+      - policy_v1.txt    - policy_v1 (copy).txt
 
-T1  EXACT CONTENT DUPLICATES  (9 groups)
-      - policy_note.docx    - policy_note.pdf    - policy_note.txt
-        ^ three formats, zero shared bytes, identical content hash
+T1  EXACT CONTENT DUPLICATES  (2 groups)
+      - invoice_original.txt   .docx   .pdf   .rtf   .html
+        ^ five formats, zero shared bytes, one content hash
 
-T2  NEAR DUPLICATES  >= 95%  (3 groups)
-      - service_terms.docx  - service_terms.pdf  - service_terms.pptx
-        min-similarity 95.65%
+T2  NEAR DUPLICATES  >= 95%  (1 group)
+      - invoice_v2.txt joins the group at 98.86%
 ```
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-overview.jpg" alt="jarvis-dedup HTML report: summary tiles and sortable file table" width="100%">
+  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-overview.jpg" alt="jarvis-dedup HTML report: summary tiles and a sortable file table" width="100%">
 </p>
 
-<p align="center"><sub>Every run writes a self-contained HTML report. No CDN, no build step, no server.</sub></p>
+<p align="center"><sub>Every run writes a self-contained HTML report — no CDN, no build step, no server.
+By default it embeds <b>no document text at all</b>, so it can be shared with people who should not see the documents.</sub></p>
 
 ---
 
 ## Where this earns its keep
 
-Duplicate unstructured data is rarely a tidiness problem. It is a cost,
-risk and accuracy problem:
+Duplicate unstructured data is rarely a tidiness problem. It is a cost, risk
+and accuracy problem:
 
 | | the problem | what dedup changes |
 |---|---|---|
@@ -57,12 +105,18 @@ risk and accuracy problem:
 | **RAG pipelines** | duplicate chunks crowd the retrieval window and inflate the vector bill | deduplicate before you embed |
 | **Records retention / ROT** | "redundant, obsolete, trivial" cleanup stalls without evidence | the report *is* the evidence, and it names no content |
 
-The common thread: the places with the most duplicate data — legal, health,
-financial, government — are the places least able to hand their documents to
-a tool. **That is the constraint this project is built around.** Text is
-extracted, fingerprinted, and destroyed. What persists is a keyed,
-irreversible hash. Steal the database and you cannot reconstruct a sentence,
-or even confirm a document you already guessed.
+### The result that makes the case
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-format-blind.jpg" alt="The same invoice as html, pdf, rtf and plain text, every one marked content identical at 100%" width="100%">
+</p>
+
+<p align="center"><sub>One invoice stored five ways — <code>.txt</code>, <code>.docx</code>, <code>.pdf</code>,
+<code>.rtf</code>, <code>.html</code>. <b>Zero shared bytes between any two of them. One content hash, 100%.</b>
+The sixth file differs by a single value and lands at 98.86%.</sub></p>
+
+A checksum sees five unrelated files there. That gap — between what byte
+hashing finds and what is actually duplicated — is the whole problem.
 
 ---
 
@@ -93,14 +147,6 @@ scan_of_it.png ─┘   (this one arrives via OCR)
 ```
 
 Four files, zero bytes in common, one group.
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/drona-jarvis-org/jarvis-dedup/main/docs/images/report-format-blind.jpg" alt="The same invoice as html, pdf, rtf and plain text, all marked content identical at 100%" width="100%">
-</p>
-
-<p align="center"><sub>One invoice stored five ways — <code>.txt</code>, <code>.docx</code>, <code>.pdf</code>,
-<code>.rtf</code>, <code>.html</code>. Zero shared bytes, one content hash. The sixth file differs
-by a single value and lands at 98.86%.</sub></p>
 
 ### What each tier can be tuned with
 
