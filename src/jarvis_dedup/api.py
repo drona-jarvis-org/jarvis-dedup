@@ -390,6 +390,44 @@ class Deduper:
                 text_store.save()
                 text_store.close()
 
+    def add_source(self, source, *, workers: int | None = None) -> int:
+        """Index everything in a :class:`~jarvis_dedup.sources.Source`.
+
+        The path that makes a remote share work. Items are read as bytes and
+        extracted without ever touching local disk, so nothing is left in a
+        temporary directory for someone to find later.
+
+            from jarvis_dedup.sources import open_source
+            with open_source("smb://fileserver/legal") as src:
+                dd.add_source(src)
+
+        Returns the number of items fingerprinted. Sequential for now: the
+        parallel path lives in `pipeline.scan`, which is still filesystem-
+        bound, and a half-parallel implementation here would be a second
+        thing to keep honest about determinism.
+        """
+        from .pipeline import file_id_for  # noqa: F401  (kept symmetrical)
+
+        indexed = 0
+        for item in source.list():
+            existing = self._store.get(item.key)
+            if existing and item.version and existing.get("version") == item.version:
+                continue  # unchanged since last run
+            data = source.read(item)
+            got = self.extractor.extract_bytes(data, item.name)
+            prepared = _prepare(
+                got.text, self.key, self._perms,
+                self.config.params.shingle_size,
+                ocr_used=got.ocr_used, byte_hash=bytes_hash(data),
+            )
+            self._store.upsert(self._record(item.key, item.name,
+                                            item.extra.get("uri", item.key),
+                                            item.size, prepared, got,
+                                            version=item.version))
+            indexed += 1
+        self._store.save()
+        return indexed
+
     def add_file(self, path: str | Path) -> str:
         """Fingerprint one file into the corpus. Returns its file id."""
         from .pipeline import file_id_for
@@ -401,21 +439,30 @@ class Deduper:
             ocr_used=got.ocr_used, byte_hash=file_hash(path),
         )
         file_id = file_id_for(path, self.config.root)
-        self._store.upsert({
+        self._store.upsert(self._record(
+            file_id, path.name, str(path), path.stat().st_size, prepared, got,
+        ))
+        return file_id
+
+    def _record(self, file_id, name, location, size, prepared, extraction,
+                version: str = "") -> dict:
+        record = {
             "file_id": file_id,
-            "file_name": path.name,
-            "path": str(path),
-            "size": path.stat().st_size,
+            "file_name": name,
+            "path": location,
+            "size": size,
             "file_sha256": prepared.byte_hash,
             "content_hash": prepared.fingerprint.content_hash,
             "minhash": prepared.fingerprint.minhash,
             "shingle_hashes": sorted(prepared.shingle_hashes),
             "token_count": prepared.fingerprint.token_count,
-            "content_type": got.content_type,
-            "ocr_used": got.ocr_used,
+            "content_type": extraction.content_type,
+            "ocr_used": extraction.ocr_used,
             "status": "ok",
-        })
-        return file_id
+        }
+        if version:
+            record["version"] = version
+        return record
 
     def save(self) -> None:
         """Flush the store to its backend."""

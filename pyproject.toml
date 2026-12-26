@@ -39,6 +39,18 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.4", "mypy>=1.8", "types-requests"]
+# Remote sources. Each protocol's driver is the protocol maintainers' job,
+# not this project's; fsspec is the one seam.
+remote = ["fsspec>=2024.2", "smbprotocol>=1.12", "paramiko>=3.4"]
+s3 = ["fsspec>=2024.2", "s3fs>=2024.2"]
+azure = ["fsspec>=2024.2", "adlfs>=2024.2"]
+gcs = ["fsspec>=2024.2", "gcsfs>=2024.2"]
+# Microsoft 365. Device-code auth; no secret is stored by this project.
+sharepoint = ["msal>=1.28", "requests>=2.31"]
+all = [
+    "fsspec>=2024.2", "smbprotocol>=1.12", "paramiko>=3.4",
+    "s3fs>=2024.2", "adlfs>=2024.2", "gcsfs>=2024.2", "msal>=1.28",
+]
 
 [project.urls]
 Homepage = "https://github.com/drona-jarvis-org/jarvis-dedup"
@@ -112,4 +124,10 @@ check_untyped_defs = true
 # `tomli` backport, which has no stubs either. Both are used for one call,
 # `load()`, so there is nothing here worth type-checking.
 module = ["tomli", "tomllib"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Optional source backends. Installed only with the matching extra, so a
+# plain `pip install -e .[dev]` checkout has no stubs for them.
+module = ["fsspec", "fsspec.*", "msal", "msal.*"]
 ignore_missing_imports = true

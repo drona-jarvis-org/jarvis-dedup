@@ -26,6 +26,7 @@ from .extract import TikaExtractor, TikaUnavailable
 from .html_report import write_html
 from .pipeline import ScanStats, scan
 from .report import build_report, render_text, write_report
+from .sources.fsspec_source import is_remote_uri
 from .storage import available_backends
 from .store import FingerprintStore, key_id, load_or_create_key
 from .textstore import TextStore, available_text_backends
@@ -139,8 +140,15 @@ def cmd_scan(args: argparse.Namespace) -> int:
     config = build_config(args)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     log_path = setup_logging(config.log_dir, stamp, args.verbose)
-    log.info("scan starting  input=%s store=%s workers=%d",
-             config.input_dir, config.store_dsn, config.effective_workers())
+    # A remote --input must not be shown as a path: Config resolves a
+    # relative input against root, which turns "smb://host/share" into
+    # "<root>/smb:/host/share" and makes the log say something untrue.
+    raw_input = str(getattr(args, "input", "") or "")
+    remote = is_remote_uri(raw_input)
+    log.info("scan starting  input=%s store=%s workers=%s",
+             raw_input if remote else config.input_dir,
+             config.store_dsn,
+             "n/a (remote source)" if remote else config.effective_workers())
 
     store, key = open_store(config, args.rebuild)
 
@@ -178,6 +186,13 @@ def cmd_scan(args: argparse.Namespace) -> int:
             text_store.describe(),
         )
 
+    # A remote --input goes through the source layer instead of the local
+    # walk. The local path keeps `scan`, which is parallel and three-phase;
+    # the source path is sequential, and says so rather than pretending.
+    if remote:
+        return _scan_source(raw_input, config, store, key, extractor,
+                            text_store, log_path)
+
     try:
         stats = scan(
             config, store, key, extractor,
@@ -198,6 +213,34 @@ def cmd_scan(args: argparse.Namespace) -> int:
                  len(text_store), text_store.describe())
     _log_stats(stats, store, log_path)
     return 0 if not stats.errors else 1
+
+
+def _scan_source(uri, config, store, key, extractor, text_store, log_path) -> int:
+    """Index a remote source into the same store a local scan would write."""
+    from .api import Deduper
+    from .sources import open_source
+
+    try:
+        source = open_source(uri)
+    except ImportError as exc:
+        log.error("%s", exc)
+        return 2
+
+    log.info("reading from %s (sequential; --workers does not apply)", uri)
+    deduper = Deduper(config=config, extractor=extractor)
+    deduper._store, deduper.key = store, key
+    try:
+        with source:
+            indexed = deduper.add_source(source)
+    except Exception as exc:  # a remote source can fail in many ways
+        log.error("source failed: %s", exc)
+        store.save()
+        return 2
+
+    store.save()
+    log.info("indexed %d item(s) from %s -> %s", indexed, uri, store.describe())
+    log.info("log: %s", log_path)
+    return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -261,8 +304,25 @@ def cmd_report(args: argparse.Namespace) -> int:
             f"  [EMBEDS EXTRACTED TEXT for {len(texts)} file(s)]" if texts
             else "  [no text embedded]",
         )
-        print(f"\nOpen the HTML report:  open {html_latest}")
+        if getattr(args, "open", False):
+            _open_in_browser(html_latest)
+        else:
+            print(f"\nOpen the HTML report:  open {html_latest}")
     return 0
+
+
+def _open_in_browser(path) -> None:
+    """Show the report. Failing to open it must never fail the run."""
+    import webbrowser
+
+    try:
+        opened = webbrowser.open(Path(path).resolve().as_uri())
+    except Exception:  # headless box, no browser, locked-down desktop
+        opened = False
+    if opened:
+        print(f"\nOpened {path} in your browser.")
+    else:
+        print(f"\nCould not open a browser. The report is at: {path}")
 
 
 def cmd_run(args: argparse.Namespace) -> int:
@@ -327,6 +387,42 @@ def cmd_formats(args: argparse.Namespace) -> int:
             return 2
     print(formats_mod.render(live))
     return 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Two files, one verdict. No store, no key, nothing written."""
+    from .api import compare_files
+
+    config = build_config(args)
+    try:
+        result = compare_files(
+            args.left, args.right,
+            threshold=config.near_threshold,
+            shingle_size=config.params.shingle_size,
+            num_perm=config.params.num_perm,
+            approx=getattr(args, "approx", False),
+            extractor=TikaExtractor(config.tika),
+        )
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except TikaUnavailable as exc:
+        print(f"error: Tika is not reachable: {exc}", file=sys.stderr)
+        return 2
+
+    left, right = Path(args.left).name, Path(args.right).name
+    print(f"{left}  vs  {right}")
+    print(f"  verdict    : {result.tier}")
+    print(f"  similarity : {result.similarity:.4f}  (threshold {result.threshold})")
+    print(f"  same bytes : {result.same_bytes}")
+    print(f"  same text  : {result.same_content}")
+    if result.ocr_used:
+        print("  ocr        : used on at least one side")
+    if result.note:
+        print(f"  note       : {result.note}")
+    print("\nNothing was stored. This comparison left no fingerprint behind.")
+    # Exit code is the answer, so `if jarvis-dedup compare a b; then` works.
+    return 0 if result.is_duplicate else 1
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
@@ -419,6 +515,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="per-document cap on captured text (default 200000)")
         p.add_argument("--no-html", action="store_true",
                        help="write only the JSON report, skip the HTML one")
+        p.add_argument("--open", action="store_true",
+                       help="open the HTML report in a browser when done")
         if extraction:
             p.add_argument(
                 "--with-text",
@@ -482,6 +580,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--live", action="store_true",
         help="also ask the running Tika server what it actually supports")
     p_formats.set_defaults(func=cmd_formats)
+
+    p_compare = sub.add_parser(
+        "compare",
+        help="compare two files directly; stores nothing",
+        description=(
+            "Compare two documents and print the verdict. Creates no "
+            "database and writes no key - the comparison leaves no trace. "
+            "Exit status is 0 when they are duplicates, 1 when they are not, "
+            "so it can be used in a shell condition."
+        ),
+    )
+    p_compare.add_argument("left", help="first file")
+    p_compare.add_argument("right", help="second file")
+    common(p_compare, extraction=True)
+    p_compare.set_defaults(func=cmd_compare)
 
     p_stats = sub.add_parser("stats", help="summarise the store")
     common(p_stats, extraction=False)
